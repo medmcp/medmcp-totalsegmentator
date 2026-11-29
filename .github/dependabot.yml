@@ -20,10 +20,9 @@ updates:
       # therefore the minimum driver, which is a fleet capacity decision, not
       # routine maintenance. Raise the pin deliberately, here, when the floor moves.
       - dependency-name: "torch"
-      # mcp is capped below 2.0 on purpose: 2.x moved FastMCP out of
-      # `mcp.server.fastmcp`, which this server imports, and every other medmcp
-      # stack is on 1.x. Dependabot cannot see that — it proposed widening the cap
-      # to <3 on day one, which CI accepted only because the existing lock still
-      # satisfied it. Lift this across the ecosystem deliberately, not per repo.
+      # MedMCP keeps stacks on mcp 1.x (core #200: install-stack pins mcp<2; 2.x moved
+      # FastMCP out of `mcp.server.fastmcp`). A new major is a migration done by hand,
+      # across the ecosystem. `versions` also stops the PRs that only widen the cap to
+      # <3, which an `update-types: semver-major` rule lets through.
       - dependency-name: "mcp"
-        update-types: ["version-update:semver-major"]
+        versions: [">=2"]

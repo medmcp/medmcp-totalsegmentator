@@ -41,6 +41,11 @@ name: Image
 on:
   push:
     branches: [main]
+    # A release tag (v0.1.0) publishes :0.1.0, :0.1 and :latest next to the :<sha>
+    # image, signs them and opens the GitHub Release; :main is left alone. A
+    # pre-release tag (v0.2.0-rc1) publishes only its own tag. GitHub does not
+    # evaluate the paths filter for tag pushes, so a tag always builds.
+    tags: ['v*.*.*']
     # Kept in step with the pull_request list below by hand: GitHub Actions does not
     # support YAML anchors, so the duplication is unavoidable.
     paths:
@@ -82,11 +87,55 @@ env:
   STACK: totalsegmentator
 
 jobs:
+  # Release tags only: everything that can reject a release before an image exists.
+  # A version tag is effectively permanent once images carry it. Same checks as the
+  # core's release.yml.
+  verify:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: check
+        name: Tag, version and changelog must agree
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          # A pre-release (v0.3.0-rc1) is checked against its base version, so
+          # pyproject is not churned for release candidates.
+          base="${version%%-*}"
+          declared=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          if [ "$base" != "$declared" ]; then
+            echo "::error::tag $tag does not match pyproject.toml version $declared"
+            exit 1
+          fi
+          # Release notes come from the changelog; a missing section stops the release.
+          python3 scripts/changelog_section.py "$base" > /dev/null
+          # A tag off a branch that never landed would publish code main never saw.
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$tag is not an ancestor of origin/main"
+            exit 1
+          fi
+          prerelease=false
+          case "$version" in *-*) prerelease=true ;; esac
+          echo "version=$base" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "releasing $tag (prerelease=$prerelease)"
+
   image:
     # Dependency bumps touch uv.lock, so they match the path filter above and would
     # otherwise spend two full image builds per bot PR. CI already type-checks and
     # tests the bump, and the image is rebuilt on merge to main anyway.
-    if: github.actor != 'dependabot[bot]'
+    needs: verify
+    # verify runs (and must pass) for release tags only; it is skipped otherwise.
+    if: >-
+      ${{ !cancelled() && github.actor != 'dependabot[bot]'
+          && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       # Don't cancel the sibling arch on failure — a broken arm64 build should
@@ -100,6 +149,16 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+      # The version the image reports: pyproject's, the single source of truth. A
+      # release tag pushes its own arch tag (0.1.0-amd64) instead of main-amd64.
+      - name: Read the version
+        run: |
+          echo "STACK_VERSION=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+          if [ "${{ github.ref_type }}" = tag ]; then
+            echo "ARCH_TAG=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "ARCH_TAG=main" >> "$GITHUB_ENV"
+          fi
       # Record what this runner actually has, so a build that dies with no failing
       # step still leaves the resource picture on record next to the failure.
       - name: Runner resources
@@ -143,9 +202,11 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           build-args: |
             BASE_IMAGE=ghcr.io/medmcp/base:main
+            STACK_VERSION=${{ env.STACK_VERSION }}
+            VCS_REF=${{ github.sha }}
           tags: |
             ghcr.io/medmcp/${{ env.STACK }}:${{ github.sha }}-${{ matrix.arch }}
-            ghcr.io/medmcp/${{ env.STACK }}:main-${{ matrix.arch }}
+            ghcr.io/medmcp/${{ env.STACK }}:${{ env.ARCH_TAG }}-${{ matrix.arch }}
           # A dedicated registry ref with mode=min, matching medmcp-neuro-core: the
           # GHA cache is capped around 10 GB and this image is far past that, and
           # mode=max exports a second copy of every layer onto the runner disk. Keeping
@@ -174,7 +235,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         run: |
           docker buildx imagetools inspect \
-            "ghcr.io/medmcp/${{ env.STACK }}:main-${{ matrix.arch }}" \
+            "ghcr.io/medmcp/${{ env.STACK }}:${{ env.ARCH_TAG }}-${{ matrix.arch }}" \
             --format '{{ json .Image.Config.Labels }}' | tee /tmp/labels.json
           python -c "
           import json
@@ -190,7 +251,7 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         run: |
           got=$(docker buildx imagetools inspect \
-                  "ghcr.io/medmcp/${{ env.STACK }}:main-${{ matrix.arch }}" \
+                  "ghcr.io/medmcp/${{ env.STACK }}:${{ env.ARCH_TAG }}-${{ matrix.arch }}" \
                   --format '{{.Image.Platform.Architecture}}')
           echo "pushed: $got, expected: ${{ matrix.arch }}"
           [ "$got" = "${{ matrix.arch }}" ] \
@@ -199,10 +260,20 @@ jobs:
   # manifest list is what makes the bare tag multi-arch; without this job the
   # suffixed tags exist but ghcr.io/medmcp/<stack>:main would not.
   merge:
-    needs: image
-    if: github.event_name != 'pull_request'
+    needs: [verify, image]
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request'
+          && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub Release
+      packages: write
+      id-token: write # sign release images with this workflow's identity (Sigstore keyless)
+    env:
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
+      - uses: actions/checkout@v7
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -210,20 +281,57 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Merge arch tags into multi-arch manifest lists
         run: |
-          for tag in "${{ github.sha }}" main; do
-            docker buildx imagetools create -t "ghcr.io/medmcp/${{ env.STACK }}:$tag" \
-              "ghcr.io/medmcp/${{ env.STACK }}:$tag-amd64" \
-              "ghcr.io/medmcp/${{ env.STACK }}:$tag-arm64"
-          done
+          img="ghcr.io/medmcp/${{ env.STACK }}"
+          merge() {  # merge <target tag> <source tag>
+            docker buildx imagetools create -t "$img:$1" "$img:$2-amd64" "$img:$2-arm64"
+          }
+          merge "${{ github.sha }}" "${{ github.sha }}"
+          if [ "${{ github.ref_type }}" = tag ]; then
+            v="${GITHUB_REF_NAME#v}"            # 0.1.0 (or 0.2.0-rc1)
+            merge "$v" "$v"
+            if [ "$PRERELEASE" != true ]; then
+              merge "${v%.*}" "$v"              # 0.1: follows the newest patch release
+              merge latest "$v"                 # newest release
+            fi
+            echo "PUBLISHED=$v" >> "$GITHUB_ENV"
+          else
+            merge main main
+            echo "PUBLISHED=main" >> "$GITHUB_ENV"
+          fi
       - name: Verify both platforms resolve
         run: |
-          insp=$(docker buildx imagetools inspect "ghcr.io/medmcp/${{ env.STACK }}:main")
+          insp=$(docker buildx imagetools inspect "ghcr.io/medmcp/${{ env.STACK }}:$PUBLISHED")
           echo "$insp"
           for plat in linux/amd64 linux/arm64; do
             echo "$insp" | grep -q "$plat" \
-              || { echo "::error::${{ env.STACK }}:main is missing $plat"; exit 1; }
+              || { echo "::error::${{ env.STACK }}:$PUBLISHED is missing $plat"; exit 1; }
           done
           echo "both platforms present"
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        if: github.ref_type == 'tag'
+      - name: Sign the release image
+        if: github.ref_type == 'tag'
+        run: |
+          # Keyless: bound to this repository, this workflow file and this tag via the
+          # run's OIDC identity. Signed by digest, which :X.Y.Z, :X.Y and :latest share.
+          img="ghcr.io/medmcp/${{ env.STACK }}"
+          digest=$(docker buildx imagetools inspect "$img:$PUBLISHED" --format '{{.Manifest.Digest}}')
+          cosign sign --yes --recursive "$img@$digest"
+          cosign verify "$img@$digest" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/images.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "signed $img@$digest"
+      - name: Create the GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/changelog_section.py "$VERSION" > /tmp/notes.md
+          flags=""
+          [ "$PRERELEASE" = true ] && flags="--prerelease"
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file /tmp/notes.md $flags
+
 
 # ─── GPU stacks ──────────────────────────────────────────────────────────────────
 # Set "gpu": true in the Dockerfile's org.medmcp.stack label; the core then adds
