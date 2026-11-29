@@ -4,6 +4,7 @@ from importlib.resources import files as _pkg_files
 
 from mcp.server.fastmcp import FastMCP
 
+from medmcp_totalsegmentator import __version__
 from medmcp_totalsegmentator.effects import tool_effect
 from medmcp_totalsegmentator.tools.catalog import (
     find_structures,
@@ -13,6 +14,10 @@ from medmcp_totalsegmentator.tools.catalog import (
 from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
 
 mcp = FastMCP("medmcp-totalsegmentator")
+
+# Report this stack's own version in the MCP handshake (serverInfo.version). FastMCP
+# takes no version argument and otherwise reports the mcp library's version.
+mcp._mcp_server.version = __version__  # pyright: ignore[reportPrivateUsage]
 
 mcp.add_tool(segment_anatomy, **tool_effect("writes_new"))
 mcp.add_tool(list_segmentation_tasks, **tool_effect("read_only"))

@@ -16,6 +16,7 @@ networking denied.
 
 ### Added
 
+- Releases: a version tag publishes the image as `:X.Y.Z`, `:X.Y` and `:latest`, signed, with a GitHub Release, and the stack reports its own version to MedMCP. Before, it reported the mcp library's version.
 - Every tool declares its effect (read-only, writes new files, destructive) for MedMCP's approval card.
 - `segment_anatomy` — segments anatomical structures on a CT or MR volume across 31
   tasks, from the 117-structure whole-body `total` model to focused models for

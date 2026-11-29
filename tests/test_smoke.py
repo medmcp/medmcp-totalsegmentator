@@ -45,3 +45,23 @@ def test_server_config_satisfies_autodiscovery() -> None:
         if value is not None:
             assert isinstance(value, (int, float)), f"{key} must be a number"
             assert value > 0, f"{key} must be positive"
+
+
+def test_version_comes_from_pyproject() -> None:
+    """pyproject.toml is the single source of the version; nothing restates it."""
+    import tomllib
+    from pathlib import Path
+
+    from medmcp_totalsegmentator import __version__
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    assert __version__ == tomllib.loads(pyproject.read_text())["project"]["version"]
+
+
+def test_server_reports_the_stack_version() -> None:
+    """The MCP handshake names this stack's version, not the mcp library's."""
+    from medmcp_totalsegmentator import __version__
+    from medmcp_totalsegmentator.server import mcp
+
+    options = mcp._mcp_server.create_initialization_options()  # pyright: ignore[reportPrivateUsage]
+    assert options.server_version == __version__
