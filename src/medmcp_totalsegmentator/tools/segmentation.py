@@ -7,13 +7,11 @@ container image, so a call never reaches the network.
 
 import csv
 import json
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
-from medmcp_totalsegmentator.tools import _catalog
+from medmcp_totalsegmentator.tools import _catalog, _warm
 from medmcp_totalsegmentator.tools._ts import (
     WHOLE_BODY_RESOLUTION_MM,
     Device,
@@ -26,6 +24,11 @@ from medmcp_totalsegmentator.tools._ts import (
     small_fov_warning,
     to_totalseg_device,
 )
+
+# The module that runs one segmentation out of process (see ``_warm``), and what a
+# warm worker imports before its first request: the slow part of a fresh start.
+RUNNER = "medmcp_totalsegmentator.tools._run_totalseg"
+RUNNER_PRELOAD: tuple[str, ...] = ("torch", "totalsegmentator.python_api")
 
 # Tail of the subprocess's stderr quoted back when a run fails. Enough to carry a
 # torch OOM or an nnU-Net trace; short enough not to flood the chat.
@@ -240,18 +243,7 @@ def segment_anatomy(
         result_file = scratch_dir / "result.json"
         request_file.write_text(json.dumps(request))
 
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "medmcp_totalsegmentator.tools._run_totalseg",
-                str(request_file),
-                str(result_file),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        completed = _warm.run(RUNNER, request_file, result_file, preload=RUNNER_PRELOAD)
         if completed.returncode != 0 or not result_file.exists():
             tail = "\n".join(completed.stderr.strip().splitlines()[-_ERROR_TAIL_LINES:])
             raise RuntimeError(f"TotalSegmentator failed on {input_path.name}:\n{tail}")

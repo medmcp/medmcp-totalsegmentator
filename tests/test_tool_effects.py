@@ -11,7 +11,7 @@ import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import Tool
 
-from medmcp_totalsegmentator.effects import EFFECT_META_KEY, Effect
+from medmcp_totalsegmentator.effects import DEVICE_META_KEY, EFFECT_META_KEY, Device, Effect
 from medmcp_totalsegmentator.server import mcp
 
 EXPECTED: dict[str, Effect] = {
@@ -19,6 +19,14 @@ EXPECTED: dict[str, Effect] = {
     "list_segmentation_tasks": "read_only",
     "list_task_structures": "read_only",
     "find_structures": "read_only",
+}
+
+# Where each tool works, for MedMCP's batch replay; a tool not named declares none.
+DEVICES: dict[str, Device] = {
+    "segment_anatomy": "gpu",
+    "list_segmentation_tasks": "cpu",
+    "list_task_structures": "cpu",
+    "find_structures": "cpu",
 }
 
 # effect: (readOnlyHint, destructiveHint)
@@ -42,6 +50,7 @@ def _listed_tools() -> dict[str, Tool]:
 def test_every_listed_tool_is_pinned() -> None:
     """A new tool must get its effect decided here, not go without one."""
     assert set(_listed_tools()) == set(EXPECTED)
+    assert set(DEVICES) <= set(EXPECTED)
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -49,7 +58,8 @@ def test_tool_declares_its_effect(name: str) -> None:
     """The effect in ``_meta`` and the two hints that follow from it."""
     tool = _listed_tools()[name]
     effect = EXPECTED[name]
-    assert tool.meta == {EFFECT_META_KEY: effect}
+    device = DEVICES.get(name)
+    assert tool.meta == {EFFECT_META_KEY: effect, **({DEVICE_META_KEY: device} if device else {})}
     assert tool.annotations is not None
     read_only, destructive = _HINTS[effect]
     assert tool.annotations.readOnlyHint is read_only
