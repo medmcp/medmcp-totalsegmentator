@@ -86,7 +86,7 @@ def test_missing_input_raises(tmp_path: Path) -> None:
 def test_license_gated_task_is_refused(volume: Path) -> None:
     """A gated task is refused with its reason, not attempted."""
     with pytest.raises(ValueError, match="license"):
-        segment_anatomy(volume, task="tissue_types")
+        segment_anatomy(volume, task="brain_structures")
 
 
 def test_structures_rejected_on_a_focused_task(volume: Path) -> None:

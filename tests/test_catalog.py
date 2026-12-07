@@ -37,7 +37,13 @@ def test_task_structures_are_in_label_order() -> None:
 def test_excluded_task_raises_with_the_reason() -> None:
     """Asking for a gated task explains why, rather than failing opaquely."""
     with pytest.raises(ValueError, match="license"):
-        list_task_structures("tissue_types")
+        list_task_structures("brain_structures")
+
+
+def test_user_licence_task_lists_its_structures() -> None:
+    """tissue_types is not bundled, but its structures can be looked up."""
+    result = list_task_structures("tissue_types")
+    assert result["structures"] == ["subcutaneous_fat", "torso_fat", "skeletal_muscle"]
 
 
 def test_unknown_task_raises() -> None:

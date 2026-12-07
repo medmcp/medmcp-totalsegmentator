@@ -1,8 +1,9 @@
 """Whole-body anatomy segmentation on CT and MR volumes using TotalSegmentator.
 
-Only the Apache-2.0 licensed tasks are reachable from here; the license policy and
-the reasons behind it live in :mod:`_catalog`. All weights are baked into the
-container image, so a call never reaches the network.
+The Apache-2.0 tasks run from weights baked into the container image; the license
+policy and the reasons behind it live in :mod:`_catalog`. The licence-gated tissue
+tasks run only from the user's own licence and weights in the workspace
+(:mod:`_user_weights`). Either way a call never reaches the network.
 
 Outputs follow MedMCP's file convention (``_outputs``, NAMING.md in medmcp-template):
 the segmentation is an image derived from the input and goes beside it, the volume
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from medmcp_totalsegmentator import _outputs
-from medmcp_totalsegmentator.tools import _catalog
+from medmcp_totalsegmentator.tools import _catalog, _user_weights
 from medmcp_totalsegmentator.tools._ts import (
     WHOLE_BODY_RESOLUTION_MM,
     Device,
@@ -50,6 +51,7 @@ _DESC: str = "totalseg"
 class SegmentationResult(TypedDict):
     """A completed segmentation run."""
 
+    status: Literal["ok"]
     task: str
     modality: str
     input_path: str
@@ -152,6 +154,27 @@ def _border_warning(cut: list[str]) -> str:
     )
 
 
+def _user_weights_problem(task: str, status: str, message: str) -> dict[str, Any]:
+    """The result when a licence-gated task cannot run: nothing was segmented."""
+    return {
+        "status": status,
+        "task": task,
+        "segmentation_path": None,
+        "message": message,
+        "_render": (
+            "DISPLAY RULES -- follow exactly:\n"
+            f"Nothing was segmented: task {task!r} needs the user's own TotalSegmentator "
+            "licence and weights. Tell the user exactly this, keeping the numbered steps: "
+            + message
+            + "\nNever ask the user for their licence number and never pass one to a tool.\n"
+            "NEXT ACTION: Offer the licence-free alternative while they set it up: "
+            "skeletal muscle from task 'abdominal_muscles' (T4-L4) and fat by HU "
+            "threshold inside the 'body' task's body_trunc mask, measured with "
+            "measure_body_composition. Say these are approximations of the tissue model."
+        ),
+    }
+
+
 def segment_anatomy(
     input_path: Path,
     output_dir: Path | None = None,
@@ -161,7 +184,7 @@ def segment_anatomy(
     device: Device = "auto",
     separate_masks: bool = False,
     compute_volumes: bool = True,
-) -> SegmentationResult:
+) -> dict[str, Any]:
     """Segment anatomical structures in a CT or MR volume.
 
     The default task ``total`` labels 117 structures across a whole-body CT (organs,
@@ -170,6 +193,13 @@ def segment_anatomy(
     (per-vertebra bodies, lung nodules, liver segments, head and neck anatomy, teeth).
     Call ``list_segmentation_tasks`` to see them, or ``find_structures`` to look up
     which task produces a particular structure.
+
+    ``tissue_types`` (subcutaneous fat, torso fat, skeletal muscle) and
+    ``tissue_4_types`` (plus intermuscular fat) need a TotalSegmentator licence and are
+    not bundled. They run from the user's own licence and weights in
+    ``<workspace>/.medmcp/models/totalsegmentator``; when those are missing the result
+    has ``status="weights_required"`` and step-by-step setup instructions, and nothing
+    is segmented. Never ask for, or pass, a licence number.
 
     By default the result is a **single multilabel volume** -- one file the workspace
     viewer renders directly as a labelled overlay -- plus a table naming each label
@@ -215,13 +245,15 @@ def segment_anatomy(
             segmentation. Adds a little runtime.
 
     Returns:
-        Paths to the segmentation (``segmentation_path``: the label map, or the mask
-        folder), its label table (``labels_path``), the volume CSV (``volumes_path``),
-        the masks in the folder (``mask_paths``) and every sidecar written
-        (``sidecar_paths``); the structures requested, the resolved device, the
-        model's resolution (``resolution_mm`` for the whole-body tasks) and the
-        input's ``field_of_view_mm``, and any warnings worth relaying (among them a
-        field of view much smaller than a body scan).
+        ``status`` (``ok``; ``weights_required`` or ``licence_invalid`` for a
+        licence-gated task that cannot run, with a ``message``), paths to the
+        segmentation (``segmentation_path``: the label map, or the mask folder), its
+        label table (``labels_path``), the volume CSV (``volumes_path``), the masks in
+        the folder (``mask_paths``) and every sidecar written (``sidecar_paths``); the
+        structures requested, the resolved device, the model's resolution
+        (``resolution_mm`` for the whole-body tasks) and the input's
+        ``field_of_view_mm``, and any warnings worth relaying (among them a field of
+        view much smaller than a body scan).
 
     Raises:
         FileNotFoundError: if ``input_path`` does not exist.
@@ -232,7 +264,15 @@ def segment_anatomy(
     if not input_path.is_file():
         raise FileNotFoundError(f"Input volume not found: {input_path}")
 
-    info = _catalog.task_info(task)
+    user_home: Path | None = None
+    if task in _catalog.USER_LICENCE_TASKS:
+        info = _catalog.user_task_info(task)
+        try:
+            user_home = _user_weights.find_user_weights(task)
+        except _user_weights.UserWeightsMissingError as exc:
+            return _user_weights_problem(task, exc.status, str(exc))
+    else:
+        info = _catalog.task_info(task)
     requested = _validate_structures(task, structures) if structures else []
 
     named_dir = Path(output_dir).expanduser().resolve() if output_dir else None
@@ -286,6 +326,7 @@ def segment_anatomy(
             "device": to_totalseg_device(resolved),
             "roi_subset": requested or None,
             "statistics_path": str(statistics_path) if statistics_path else None,
+            "totalseg_home": str(user_home) if user_home else None,
         }
         request_file = scratch_dir / "request.json"
         result_file = scratch_dir / "result.json"
@@ -307,6 +348,17 @@ def segment_anatomy(
             if output.is_dir() and not any(output.iterdir()):
                 output.rmdir()  # the mask folder made for this run, left empty
             tail = "\n".join(completed.stderr.strip().splitlines()[-_ERROR_TAIL_LINES:])
+            # Upstream quotes a rejected licence number back; it never reaches the chat.
+            tail = _user_weights.redact_licence(tail)
+            if user_home is not None and _user_weights.is_licence_failure(completed.stderr):
+                return _user_weights_problem(
+                    task,
+                    "licence_invalid",
+                    "TotalSegmentator did not accept the licence in "
+                    f"{user_home / _user_weights.CONFIG_FILE}: {tail.strip()}\n"
+                    "Redo steps 4 to 6 of the setup (totalseg_set_license, then copy the "
+                    "folder again). " + _user_weights.HANDS_OFF,
+                )
             raise RuntimeError(f"TotalSegmentator failed on {input_path.name}:\n{tail}")
         run_result: dict[str, Any] = json.loads(result_file.read_text())
 
@@ -356,6 +408,7 @@ def segment_anatomy(
         else f"  Model:  {speed}\n"
     )
     result: SegmentationResult = {
+        "status": "ok",
         "task": task,
         "modality": info["modality"],
         "input_path": str(input_path),
@@ -392,4 +445,6 @@ def segment_anatomy(
             "returns -- do not recheck them."
         ),
     }
-    return result
+    # A plain dict: FastMCP's structured output drops keys starting with "_" from a
+    # TypedDict, and the licence results above have a different shape.
+    return dict(result)

@@ -102,6 +102,9 @@ def list_task_structures(task: str) -> TaskStructures:
     its ``structures`` argument, so match them verbatim -- ``kidney_left``, not
     "left kidney".
 
+    Also answers for ``tissue_types`` and ``tissue_4_types``, which are not bundled
+    and run only with the user's own licence and weights (see ``segment_anatomy``).
+
     Args:
         task: A task name from ``list_segmentation_tasks``.
 
@@ -111,7 +114,10 @@ def list_task_structures(task: str) -> TaskStructures:
     Raises:
         ValueError: if the task is unknown or is not available in this stack.
     """
-    info = _catalog.task_info(task)
+    if task in _catalog.USER_LICENCE_TASKS:
+        info = _catalog.user_task_info(task)
+    else:
+        info = _catalog.task_info(task)
     return {
         "task": task,
         "modality": info["modality"],
