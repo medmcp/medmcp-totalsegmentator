@@ -43,7 +43,9 @@ statistics stack (e.g. a Cox model with age, sex and stage).
    usable level as `recommended_level` with `level_reason`.
 4. **Choose one level for the whole cohort, before looking at outcomes.** L3 is the
    reference level, but a chest CT often stops above it; T12 or L1 is then the usual
-   choice. Run the first few patients, look at which levels are `full` across them, fix
+   choice. Low-dose screening chest CTs often stop inside T12 too: if T12 is `cut` in
+   many patients, offer a thoracic level (`levels=["T8", "T10"]`; the licence-free
+   muscle reaches up to T4) and let the user choose. Run the first few patients, look at which levels are `full` across them, fix
    the level, and use the same level, `slab_mm` and HU windows for everyone. Report the
    level and why. Patients where that level is not covered are missing data: say how
    many, do not substitute another level for them.
