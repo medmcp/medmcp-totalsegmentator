@@ -15,13 +15,29 @@ holding ``config.json`` (written by ``totalseg_set_license``) and
 The licence number stays in that ``config.json``. TotalSegmentator reads it itself at
 inference time (an offline check: upstream's ``has_valid_license_offline`` only looks
 at its format, it contacts no server). This module never opens the file, never takes
-the number as an argument and removes it from any error text it passes on.
+the number as an argument and removes it from any error text it passes on. The user's
+folder is never written to except for the weights marker below: each run works on a
+per-run copy of ``config.json`` (see ``_run_totalseg``), so upstream's own writes
+(prediction counter, telemetry switch) land in a temporary folder.
+
+Trust model for the weights. The checkpoints are Python pickles, loaded with
+``weights_only=False``, so a swapped file runs code. Upstream publishes no hashes for
+these licensed weights and they cannot be downloaded without a licence, so no hash can
+be pinned in this package. Instead the first run records the SHA-256 of every file in
+the task's weights folder in ``medmcp-weights.sha256.json`` next to them (trust on
+first use: the user vouches for what they copied in), and every later run refuses to
+start if any file changed, appeared or disappeared. A user who replaces the weights on
+purpose (e.g. for a new TotalSegmentator version) deletes that marker file.
 """
 
+import hashlib
 import importlib.metadata
+import json
 import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 from medmcp_totalsegmentator.tools import _catalog
 from medmcp_totalsegmentator.tools._workspace import workspace_root
@@ -34,6 +50,7 @@ DEFAULT_RELATIVE = Path(".medmcp") / "models" / "totalsegmentator"
 ENV_OVERRIDE = "MEDMCP_TOTALSEG_USER_DIR"
 
 CONFIG_FILE = "config.json"
+MARKER_FILE = "medmcp-weights.sha256.json"
 _CHECKPOINT = "checkpoint_final.pth"
 
 # Upstream licence numbers are 18 characters: ``aca_`` + 14 letters and digits.
@@ -47,10 +64,22 @@ HANDS_OFF = (
 )
 
 
-class UserWeightsMissingError(FileNotFoundError):
+class UserWeightsError(Exception):
+    """A licence-gated task cannot run with the user-provided folder as it is."""
+
+    status = "weights_required"
+
+
+class UserWeightsMissingError(UserWeightsError, FileNotFoundError):
     """The user-provided weights or licence config for a licence-gated task are missing."""
 
     status = "weights_required"
+
+
+class UserWeightsChangedError(UserWeightsError):
+    """The user's weights differ from the ones recorded on first use."""
+
+    status = "weights_changed"
 
 
 def user_dir() -> Path | None:
@@ -99,7 +128,9 @@ def instructions(task: str, expected: Path | None, missing: list[str]) -> str:
         f"  6. Copy that whole folder to {where}, so that {CONFIG_FILE} and "
         f"nnunet/results/{folder} are directly inside it.\n"
         "Then ask again. The licence number stays in that folder's config.json, which "
-        "TotalSegmentator reads offline; MedMCP never reads, copies or shows it. " + HANDS_OFF
+        "TotalSegmentator reads offline; MedMCP never reads or shows it, and runs on a "
+        "temporary copy so your file is never changed. The first run records the "
+        f"weights' SHA-256 in {MARKER_FILE} and later runs refuse changed weights. " + HANDS_OFF
     )
 
 
@@ -118,12 +149,91 @@ def find_user_weights(task: str) -> Path:
     missing: list[str] = []
     if not (root / CONFIG_FILE).is_file():
         missing.append(f"{root / CONFIG_FILE} (written by totalseg_set_license)")
-    weights = root / "nnunet" / "results" / _catalog.user_weights_folder(task)
+    weights = _weights_dir(root, task)
     if not weights.is_dir() or next(weights.rglob(_CHECKPOINT), None) is None:
         missing.append(f"{weights} (written by totalseg_download_weights -t {task})")
     if missing:
         raise UserWeightsMissingError(instructions(task, root, missing))
     return root
+
+
+def _weights_dir(root: Path, task: str) -> Path:
+    return root / "nnunet" / "results" / _catalog.user_weights_folder(task)
+
+
+def _hash_tree(folder: Path) -> dict[str, str]:
+    """SHA-256 of every regular file under *folder*, keyed by its relative path."""
+    hashes: dict[str, str] = {}
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        digest = hashlib.sha256()
+        with path.open("rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(block)
+        hashes[path.relative_to(folder).as_posix()] = digest.hexdigest()
+    return hashes
+
+
+def verify_user_weights(task: str, root: Path) -> str | None:
+    """Check the task's weights against the hashes recorded on first use.
+
+    On first use the hashes are recorded in ``MARKER_FILE`` in *root* and a note saying
+    so is returned. Later runs return ``None`` when nothing changed.
+
+    Raises:
+        UserWeightsChangedError: a file differs, appeared or disappeared since then.
+    """
+    folder_name = _catalog.user_weights_folder(task)
+    current = _hash_tree(_weights_dir(root, task))
+    marker = root / MARKER_FILE
+    recorded: dict[str, Any] = {}
+    if marker.is_file():
+        try:
+            loaded: object = json.loads(marker.read_text())
+        except ValueError:
+            loaded = None
+        if not isinstance(loaded, dict):
+            raise UserWeightsChangedError(
+                f"{marker} is not readable, so the weights cannot be checked. If you set "
+                "up the weights yourself, delete that file; the next run records them anew."
+            )
+        recorded = cast(dict[str, Any], loaded)
+    entry: object = recorded.get(folder_name)
+    if isinstance(entry, dict):
+        files: object = cast(dict[str, Any], entry).get("files")
+        expected = cast(dict[str, str], files) if isinstance(files, dict) else {}
+        if expected != current:
+            changed = sorted(
+                name
+                for name in set(expected) | set(current)
+                if expected.get(name) != current.get(name)
+            )
+            raise UserWeightsChangedError(
+                f"The weights in {_weights_dir(root, task)} are not the ones recorded on "
+                f"first use (changed, added or removed: {', '.join(changed[:5])}"
+                f"{' ...' if len(changed) > 5 else ''}). The checkpoints are Python pickles "
+                "that run code when loaded, so the run was refused. If you replaced them "
+                f"yourself (e.g. for a new TotalSegmentator version), delete {marker}; the "
+                "next run records the new ones."
+            )
+        return None
+    recorded[folder_name] = {
+        "files": current,
+        "totalsegmentator": totalseg_version(),
+        "recorded": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    try:
+        tmp = marker.with_name(marker.name + ".tmp")
+        tmp.write_text(json.dumps(recorded, indent=2, sort_keys=True) + "\n")
+        tmp.replace(marker)
+    except OSError as exc:
+        return (
+            f"First use of the {task} weights, but their SHA-256 could not be recorded "
+            f"({exc.strerror}); later changes to them will not be detected."
+        )
+    return (
+        f"First use of the {task} weights: their SHA-256 is now recorded in {marker}; "
+        "later runs refuse to start if they change."
+    )
 
 
 def redact_licence(text: str) -> str:

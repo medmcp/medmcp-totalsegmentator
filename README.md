@@ -128,7 +128,15 @@ totalseg_download_weights -t tissue_types
 
 Until then `segment_anatomy` answers `status="weights_required"` with these steps. The
 licence number stays in that folder's `config.json`, which TotalSegmentator checks
-offline; the tools never read, copy or show it. Without the tissue model,
+offline; the tools never read or show it. Each run uses a temporary copy of that file, so
+upstream's own writes (a run counter, the telemetry switch) never change yours.
+
+The checkpoints are Python pickles, which run code when loaded, and upstream publishes no
+hashes for these licensed weights. So the first run records the SHA-256 of every file
+in the weights folder in `medmcp-weights.sha256.json` next to `config.json` (trust on
+first use: you vouch for what you copied in). Later runs refuse to start
+(`status="weights_changed"`) if any file changed. If you replace the weights on purpose,
+delete that file. Without the tissue model,
 `measure_body_composition` uses licence-free approximations (muscle from
 `abdominal_muscles`, fat by HU threshold in the `body` trunk mask) and labels them.
 

@@ -81,7 +81,10 @@ already specific.
 - **Tissue types (`tissue_types`, `tissue_4_types`) run with the user's own licence.**
   The weights are not in the image; the user places them in the workspace once. Until
   then `segment_anatomy` answers `status="weights_required"` with numbered setup steps:
-  relay them as given. Never ask for the licence number. For muscle and fat
+  relay them as given. Never ask for the licence number. The first run records the
+  weights' SHA-256 in the user's folder; if they change later the run is refused with
+  `status="weights_changed"`: relay the message (the user deletes the marker file only
+  if they replaced the weights themselves). For muscle and fat
   measurements at a vertebral level, see the `body-composition` skill.
 - **Small field of view.** The whole-body models expect a body scan. For an image
   smaller than 150 mm in two axes or 100 mm in any (`field_of_view_mm`; e.g. an 86 mm

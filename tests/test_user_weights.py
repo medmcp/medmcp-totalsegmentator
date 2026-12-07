@@ -163,14 +163,67 @@ def test_redaction_keeps_ordinary_text() -> None:
 def test_runner_points_upstream_at_the_user_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Runner points upstream at the user folder."""
+    """The runner uses a per-run copy of the config and the user's weights folder."""
     monkeypatch.setenv("TOTALSEG_HOME_DIR", "/opt/totalsegmentator")
     monkeypatch.delenv("TOTALSEG_WEIGHTS_PATH", raising=False)
+    _install(tmp_path)
     with _run_totalseg._totalseg_home(str(tmp_path)):  # pyright: ignore[reportPrivateUsage]
-        assert os.environ["TOTALSEG_HOME_DIR"] == str(tmp_path)
+        home = Path(os.environ["TOTALSEG_HOME_DIR"])
+        assert home != tmp_path
+        assert (home / "config.json").read_text() == "{}"
         assert os.environ["TOTALSEG_WEIGHTS_PATH"] == str(tmp_path / "nnunet" / "results")
+    assert not home.exists()
     assert os.environ["TOTALSEG_HOME_DIR"] == "/opt/totalsegmentator"
     assert "TOTALSEG_WEIGHTS_PATH" not in os.environ
+
+
+def test_a_run_leaves_the_users_config_byte_identical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Upstream's config writes (counter, telemetry switch) never reach the user's file."""
+    config: Any = pytest.importorskip("totalsegmentator.config")
+
+    original = json.dumps({"license_number": FAKE_NUMBER, "send_usage_stats": True}).encode()
+    _install(tmp_path)
+    (tmp_path / "config.json").write_bytes(original)
+    monkeypatch.delenv("TOTALSEG_HOME_DIR", raising=False)
+    with _run_totalseg._totalseg_home(str(tmp_path)):  # pyright: ignore[reportPrivateUsage]
+        _run_totalseg._silence_usage_stats()  # pyright: ignore[reportPrivateUsage]
+        config.set_config_key("prediction_counter", 7)
+        assert config.get_config_key("send_usage_stats") is False
+    assert (tmp_path / "config.json").read_bytes() == original
+
+
+def test_first_use_records_the_weights_and_later_changes_are_refused(user_dir: Path) -> None:
+    """Hashes are recorded on first use; a changed checkpoint is refused afterwards."""
+    _install(user_dir)
+    note = _user_weights.verify_user_weights("tissue_types", user_dir)
+    assert note is not None
+    assert "First use" in note
+    marker = json.loads((user_dir / _user_weights.MARKER_FILE).read_text())
+    folder = _catalog.user_weights_folder("tissue_types")
+    files = marker[folder]["files"]
+    assert list(files) == ["nnUNetTrainer__nnUNetPlans__3d_fullres/fold_0/checkpoint_final.pth"]
+    assert _user_weights.verify_user_weights("tissue_types", user_dir) is None
+    checkpoint = next((user_dir / "nnunet").rglob("checkpoint_final.pth"))
+    checkpoint.write_bytes(b"swapped")
+    with pytest.raises(_user_weights.UserWeightsChangedError, match=r"checkpoint_final\.pth"):
+        _user_weights.verify_user_weights("tissue_types", user_dir)
+    (user_dir / _user_weights.MARKER_FILE).unlink()
+    assert _user_weights.verify_user_weights("tissue_types", user_dir) is not None
+
+
+def test_changed_weights_return_weights_changed(
+    volume: Path, user_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """segment_anatomy reports changed weights without running anything."""
+    _install(user_dir)
+    _user_weights.verify_user_weights("tissue_types", user_dir)
+    next((user_dir / "nnunet").rglob("checkpoint_final.pth")).write_bytes(b"swapped")
+    monkeypatch.setattr(subprocess, "run", _no_run)
+    result = segment_anatomy(volume, task="tissue_types")
+    assert result["status"] == "weights_changed"
+    assert result["segmentation_path"] is None
 
 
 def test_tissue_tasks_stay_out_of_the_image() -> None:
