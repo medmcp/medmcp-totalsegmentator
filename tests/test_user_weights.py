@@ -1,0 +1,201 @@
+"""Licence-gated tissue tasks: the user's own weights, never a licence number in a tool.
+
+Inference is faked at the subprocess boundary, as in test_segmentation. What is tested
+is what this package decides: where it looks, what it reports when something is
+missing, what it hands the runner, and that a licence number never reaches a result.
+"""
+
+import json
+import os
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from medmcp_totalsegmentator.tools import _catalog, _run_totalseg, _user_weights, _workspace
+from medmcp_totalsegmentator.tools.catalog import find_structures
+from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
+from tests.test_segmentation import _fake_run  # pyright: ignore[reportPrivateUsage]
+
+FAKE_NUMBER = "aca_ABCDEFGH123456"  # shaped like a licence number; not a real one
+
+
+@pytest.fixture
+def volume(tmp_path: Path) -> Path:
+    """A stand-in NIfTI file; inference is faked."""
+    path = tmp_path / "ct.nii.gz"
+    path.write_bytes(b"not-a-real-nifti")
+    return path
+
+
+@pytest.fixture
+def user_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The user-weights folder, pointed to by the override variable."""
+    root = tmp_path / "ws" / ".medmcp" / "models" / "totalsegmentator"
+    monkeypatch.setenv(_user_weights.ENV_OVERRIDE, str(root))
+    return root
+
+
+def _install(root: Path, task: str = "tissue_types") -> None:
+    fold = (
+        root
+        / "nnunet"
+        / "results"
+        / _catalog.user_weights_folder(task)
+        / "nnUNetTrainer__nnUNetPlans__3d_fullres"
+        / "fold_0"
+    )
+    fold.mkdir(parents=True)
+    (fold / "checkpoint_final.pth").write_bytes(b"x")
+    (root / "config.json").write_text("{}")
+
+
+def _no_run(*_: Any, **__: Any) -> Any:
+    raise AssertionError("nothing may be started without the user's weights")
+
+
+def test_missing_weights_return_instructions(
+    volume: Path, user_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing weights return instructions."""
+    monkeypatch.setattr(subprocess, "run", _no_run)
+    result = segment_anatomy(volume, task="tissue_types")
+    assert result["status"] == "weights_required"
+    assert result["segmentation_path"] is None
+    message = result["message"]
+    assert "totalseg_set_license -l <your licence number>" in message
+    assert "totalseg_download_weights -t tissue_types" in message
+    assert f"TotalSegmentator=={_user_weights.totalseg_version()}" in message
+    assert str(user_dir) in message
+    assert "Dataset481_tissue_1559subj" in message
+    assert "config.json" in message
+    assert "Never ask the user for the licence number" in result["_render"]
+
+
+def test_no_workspace_names_the_default_location(
+    volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No workspace names the default location."""
+    monkeypatch.delenv(_user_weights.ENV_OVERRIDE, raising=False)
+    monkeypatch.delenv("MEDMCP_WORKSPACE", raising=False)
+    monkeypatch.setattr(_user_weights, "workspace_root", lambda: None)
+    result = segment_anatomy(volume, task="tissue_4_types")
+    assert result["status"] == "weights_required"
+    assert "<workspace>/.medmcp/models/totalsegmentator" in result["message"]
+
+
+def test_workspace_default_location(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Workspace default location."""
+    monkeypatch.delenv(_user_weights.ENV_OVERRIDE, raising=False)
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    assert _user_weights.user_dir() == tmp_path / ".medmcp" / "models" / "totalsegmentator"
+
+
+def test_weights_without_config_are_not_enough(user_dir: Path) -> None:
+    """Weights without config are not enough."""
+    _install(user_dir)
+    (user_dir / "config.json").unlink()
+    with pytest.raises(_user_weights.UserWeightsMissingError, match=r"config\.json"):
+        _user_weights.find_user_weights("tissue_types")
+
+
+def test_installed_weights_are_handed_to_the_runner(
+    volume: Path, user_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Installed weights are handed to the runner."""
+    _install(user_dir)
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(subprocess, "run", _fake_run(captured, write_statistics=False))
+    result = segment_anatomy(volume, task="tissue_types", output_dir=tmp_path / "out")
+    assert result["status"] == "ok"
+    assert result["num_structures"] == 3
+    assert captured["request"]["task"] == "tissue_types"
+    assert captured["request"]["totalseg_home"] == str(user_dir)
+
+
+def test_bundled_tasks_use_the_image_weights(
+    volume: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bundled tasks use the image weights."""
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(subprocess, "run", _fake_run(captured, write_statistics=False))
+    segment_anatomy(volume, task="body", output_dir=tmp_path / "out")
+    assert captured["request"]["totalseg_home"] is None
+
+
+def test_rejected_licence_is_reported_without_the_number(
+    volume: Path, user_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rejected licence is reported without the number."""
+    _install(user_dir)
+    stderr = f"ERROR: Invalid license number ({FAKE_NUMBER}). Please check your license number."
+    monkeypatch.setattr(subprocess, "run", _fake_run({}, returncode=1, stderr=stderr))
+    result = segment_anatomy(volume, task="tissue_types")
+    assert result["status"] == "licence_invalid"
+    assert FAKE_NUMBER not in json.dumps(result)
+    assert "<licence number removed>" in result["message"]
+
+
+def test_other_failures_never_quote_a_licence_number(
+    volume: Path, user_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other failures never quote a licence number."""
+    _install(user_dir)
+    stderr = f"CUDA out of memory while running for {FAKE_NUMBER}"
+    monkeypatch.setattr(subprocess, "run", _fake_run({}, returncode=1, stderr=stderr))
+    with pytest.raises(RuntimeError) as info:
+        segment_anatomy(volume, task="tissue_types")
+    assert FAKE_NUMBER not in str(info.value)
+    assert "out of memory" in str(info.value)
+
+
+def test_redaction_keeps_ordinary_text() -> None:
+    """Redaction keeps ordinary text."""
+    text = "Dataset481_tissue_1559subj in /tmp/medmcp_totalseg_x/ok"
+    assert _user_weights.redact_licence(text) == text
+
+
+def test_runner_points_upstream_at_the_user_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runner points upstream at the user folder."""
+    monkeypatch.setenv("TOTALSEG_HOME_DIR", "/opt/totalsegmentator")
+    monkeypatch.delenv("TOTALSEG_WEIGHTS_PATH", raising=False)
+    with _run_totalseg._totalseg_home(str(tmp_path)):  # pyright: ignore[reportPrivateUsage]
+        assert os.environ["TOTALSEG_HOME_DIR"] == str(tmp_path)
+        assert os.environ["TOTALSEG_WEIGHTS_PATH"] == str(tmp_path / "nnunet" / "results")
+    assert os.environ["TOTALSEG_HOME_DIR"] == "/opt/totalsegmentator"
+    assert "TOTALSEG_WEIGHTS_PATH" not in os.environ
+
+
+def test_tissue_tasks_stay_out_of_the_image() -> None:
+    """Tissue tasks stay out of the image."""
+    for task in _catalog.USER_LICENCE_TASKS:
+        assert task in _catalog.EXCLUDED_TASKS
+        assert not _catalog.is_bundled(task)
+    ids = set(_catalog.weight_dataset_ids())
+    assert not ids & {481, 485}
+
+
+def test_find_structures_says_how_to_get_tissue_types() -> None:
+    """Find structures says how to get tissue types."""
+    result = find_structures("skeletal_muscle")
+    hits = [u for u in result["unavailable"] if u.startswith("tissue_types")]
+    assert hits and "own licence" in hits[0]
+
+
+def test_workspace_mount_detection(tmp_path: Path) -> None:
+    """Workspace mount detection."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    lines: Sequence[str] = (
+        "22 1 0:21 / / rw - overlay overlay rw",
+        f"30 22 259:2 /data {ws} rw,relatime - ext4 /dev/nvme0n1p2 rw",
+        "31 22 0:5 / /proc rw - proc proc rw",
+        "32 22 259:2 /x /opt/src ro - ext4 /dev/nvme0n1p2 rw",
+    )
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("\n".join(lines) + "\n")
+    assert _workspace.detect_workspace_mount(mountinfo) == ws

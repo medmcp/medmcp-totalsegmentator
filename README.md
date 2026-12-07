@@ -111,6 +111,25 @@ non-commercial use. Ask for one of those structures and the agent will tell you 
 model produces it and why it is unavailable here. Licences — free for non-commercial
 use — come from [TotalSegmentator](https://backend.totalsegmentator.com/license-academic/).
 
+**Tissue types with your own licence.** `tissue_types` (subcutaneous fat, torso fat,
+skeletal muscle) and `tissue_4_types` (plus intermuscular fat) run with your own
+TotalSegmentator licence and weights; nothing of them is in the image. Set them up once
+on a computer with internet access, then copy the folder into the workspace:
+
+```bash
+pip install TotalSegmentator==<the version the tool names>
+export TOTALSEG_HOME_DIR=$HOME/medmcp-totalseg      # a new, empty folder
+totalseg_set_license -l <your licence number>
+totalseg_download_weights -t tissue_types
+# copy $HOME/medmcp-totalseg to <workspace>/.medmcp/models/totalsegmentator/
+```
+
+Until then `segment_anatomy` answers `status="weights_required"` with these steps. The
+licence number stays in that folder's `config.json`, which TotalSegmentator checks
+offline; the tools never read, copy or show it. Without the tissue model,
+`measure_body_composition` uses licence-free approximations (muscle from
+`abdominal_muscles`, fat by HU threshold in the `body` trunk mask) and labels them.
+
 ## Skill inventory
 
 Skills are SKILL.md files the agent loads on demand to follow multi-step workflows. They are bundled under `src/medmcp_totalsegmentator/skills/` and discovered automatically via `server_config()`.

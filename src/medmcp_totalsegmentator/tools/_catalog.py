@@ -83,6 +83,18 @@ _LICENSED_REASON = (
     "for commercial use); its weights are not Apache-2.0 and are not bundled here"
 )
 
+# Licence-gated tasks the user can still run, with their own licence and weights copied
+# into the workspace (see tools/_user_weights.py). Nothing of theirs is bundled: they
+# stay in EXCLUDED_TASKS, so the image and the licensing tests are unchanged.
+USER_LICENCE_TASKS: tuple[str, ...] = ("tissue_types", "tissue_4_types")
+
+_USER_LICENCE_REASON = (
+    "requires a TotalSegmentator licence number (free for non-commercial use, paid for "
+    "commercial use), so its weights are not bundled here; it runs with the user's own "
+    "licence and weights placed in the workspace -- call segment_anatomy with this task "
+    "and it says how to set them up"
+)
+
 # The GitHub release that serves every Apache-2.0 weights archive.
 _WEIGHTS_BASE_URL = "https://github.com/wasserth/TotalSegmentator/releases/download"
 
@@ -106,6 +118,8 @@ def _excluded() -> dict[str, str]:
             reasons[task] = _WEIGHTS_UNPUBLISHED[task]
         elif task in _NON_COMMERCIAL:
             reasons[task] = _NON_COMMERCIAL[task]
+        elif task in USER_LICENCE_TASKS:
+            reasons[task] = _USER_LICENCE_REASON
         elif _requires_license(task):
             reasons[task] = _LICENSED_REASON
     return reasons
@@ -159,6 +173,33 @@ def task_info(task: str) -> TaskInfo:
         "num_structures": len(structures),
         "structures": structures,
     }
+
+
+def user_task_info(task: str) -> TaskInfo:
+    """Describe a licence-gated task the user can run with their own weights.
+
+    Raises:
+        ValueError: if *task* is not one of :data:`USER_LICENCE_TASKS`.
+    """
+    if task not in USER_LICENCE_TASKS:
+        raise ValueError(f"{task!r} is not a task that runs from user-provided weights.")
+    structures = structures_for(task)
+    return {
+        "task": task,
+        "modality": _task_modality(task),
+        "num_structures": len(structures),
+        "structures": structures,
+    }
+
+
+def user_weights_folder(task: str) -> str:
+    """The nnU-Net dataset folder a user-weights task's weights unpack to.
+
+    Read from upstream's weights table (``tissue_types`` -> ``Dataset481_...``), so it
+    follows upstream if the folder name changes.
+    """
+    task_id = _TASK_CONFIGS[task]["task_id"]
+    return str(_WEIGHTS_CONFIGS[int(task_id)]["foldername"])
 
 
 def structure_index() -> dict[str, list[str]]:

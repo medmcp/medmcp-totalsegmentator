@@ -102,6 +102,34 @@ def _mark_border_structures(
     statistics_path.write_text(json.dumps(stats))
 
 
+@contextlib.contextmanager
+def _totalseg_home(home: str | None):
+    """Point TotalSegmentator at the user's own home folder for one request.
+
+    Licence-gated tasks run from a folder the user copied into the workspace: its
+    ``config.json`` holds their licence number (upstream checks it offline) and its
+    ``nnunet/results`` holds the weights. Upstream reads both variables at call time,
+    so setting them around one request is enough, and they are restored afterwards.
+    """
+    if not home:
+        yield
+        return
+    import os
+
+    names = ("TOTALSEG_HOME_DIR", "TOTALSEG_WEIGHTS_PATH")
+    saved = {name: os.environ.get(name) for name in names}
+    os.environ["TOTALSEG_HOME_DIR"] = home
+    os.environ["TOTALSEG_WEIGHTS_PATH"] = str(Path(home) / "nnunet" / "results")
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def main() -> int:
     """Run one segmentation described by the request file. Returns a process exit code."""
     if len(sys.argv) != 3:
@@ -110,6 +138,14 @@ def main() -> int:
     request_path, result_path = Path(sys.argv[1]), Path(sys.argv[2])
     request = json.loads(request_path.read_text())
 
+    with _totalseg_home(request.get("totalseg_home")):
+        return _segment(request, result_path)
+
+
+def _segment(request: dict, result_path: Path) -> int:
+    """Run the segmentation of one request and write its result file."""
+    # Inside _totalseg_home: for a user-weights task this also switches off telemetry
+    # in the user's own config, which would otherwise send their licence number.
     _silence_usage_stats()
 
     from totalsegmentator.python_api import totalsegmentator

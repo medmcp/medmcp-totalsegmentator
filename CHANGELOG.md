@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Tissue types: `segment_anatomy` runs `tissue_types` and `tissue_4_types` with the user's own TotalSegmentator licence and weights placed in the workspace, and otherwise answers `weights_required` with the setup steps. Before, these tasks were refused.
+
 ## [0.1.0] - 2026-12-09
 
 First cut of `medmcp-totalsegmentator` — the whole-body anatomy stack for MedMCP. An

@@ -75,10 +75,14 @@ already specific.
   comparisons normalise (e.g. by height, or by a reference structure) and say which
   normalisation you used.
 - **Some structures need a license and are not installed.** `find_structures` reports
-  those under `unavailable` with the reason (body-composition tissue types, brain
-  structures, coronary arteries, face masking, and the non-commercial aneurysm
-  model). Relay that verbatim — do not substitute a different task and present it as
-  the thing that was asked for.
+  those under `unavailable` with the reason (brain structures, coronary arteries, face
+  masking, and the non-commercial aneurysm model). Relay that verbatim — do not
+  substitute a different task and present it as the thing that was asked for.
+- **Tissue types (`tissue_types`, `tissue_4_types`) run with the user's own licence.**
+  The weights are not in the image; the user places them in the workspace once. Until
+  then `segment_anatomy` answers `status="weights_required"` with numbered setup steps:
+  relay them as given. Never ask for the licence number. For muscle and fat
+  measurements at a vertebral level, see the `body-composition` skill.
 - **Small field of view.** The whole-body models expect a body scan. For an image
   smaller than 150 mm in two axes or 100 mm in any (`field_of_view_mm`; e.g. an 86 mm
   prostate T2 slab) the result carries a warning: relay it, and when the volume
