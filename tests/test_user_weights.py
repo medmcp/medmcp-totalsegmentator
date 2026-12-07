@@ -153,7 +153,10 @@ def test_other_failures_never_quote_a_licence_number(
 
 def test_redaction_keeps_ordinary_text() -> None:
     """Redaction keeps ordinary text."""
-    text = "Dataset481_tissue_1559subj in /tmp/medmcp_totalseg_x/ok"
+    text = (
+        "Dataset481_tissue_1559subj in /tmp/medmcp_totalseg_x/ok; "
+        "i.pin_memory() for i in item.values(); get_checkpoint_name(); set_license_number"
+    )
     assert _user_weights.redact_licence(text) == text
 
 
