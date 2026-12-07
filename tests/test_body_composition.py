@@ -2,7 +2,8 @@
 
 The phantom: a 64 x 64 x 40 CT with 1 x 1 mm pixels and 2 mm slices. A 48 x 48 mm
 "body" of fat (-100 HU) holds a 24 x 24 mm block of muscle alternating 40 and 60 HU,
-so every area, mean and SD below follows from the geometry.
+so every area, mean and SD below follows from the geometry. The "vertebrae" are
+8 x 64 mm blocks beside the body (L3 over slices 10-20, L1 cut by the top).
 """
 
 import csv
@@ -39,9 +40,9 @@ def _ct() -> Any:
 
 def _labels() -> dict[str, Any]:
     vertebra_l3 = np.zeros(SHAPE, bool)
-    vertebra_l3[30:34, 4:8, L3_SLICES] = True
+    vertebra_l3[56:64, :, L3_SLICES] = True
     vertebra_l1 = np.zeros(SHAPE, bool)
-    vertebra_l1[30:34, 4:8, L1_SLICES] = True
+    vertebra_l1[56:64, :, L1_SLICES] = True
     muscle = np.zeros(SHAPE, bool)
     muscle[MUSCLE[0], MUSCLE[1], :] = True
     body = np.zeros(SHAPE, bool)
@@ -251,3 +252,22 @@ def test_bad_hu_window_is_refused(ct: Path, tmp_path: Path) -> None:
     seg = _write_multilabel(tmp_path, _labels())
     with pytest.raises(ValueError, match="low < high"):
         measure_body_composition(ct, [seg], muscle_hu=[150, -29])
+
+
+def test_stray_voxels_do_not_move_or_cut_a_vertebra(ct: Path, tmp_path: Path) -> None:
+    """Stray labelled voxels far from the vertebra are ignored; fragments alone are absent."""
+    labels = _labels()
+    labels["vertebrae_L3"][60, 2, 39] = True  # a stray voxel in the last slice
+    t12 = np.zeros(SHAPE, bool)
+    t12[60, 10:12, 25] = True  # only a fragment
+    labels["vertebrae_T12"] = t12
+    labels["body_trunc"] = labels.pop("body_trunc")
+    seg = _write_multilabel(tmp_path, labels)
+    result = measure_body_composition(ct, [seg], levels=["L3", "T12"])
+    l3, t12_entry = result["levels"]
+    assert l3["coverage"] == "full"
+    assert l3["centre_slice"] == 15
+    assert l3["extent_mm"] == 22.0
+    assert l3["stray_parts_ignored"] == 1
+    assert t12_entry["coverage"] == "not_found"
+    assert "stray" in t12_entry["note"]

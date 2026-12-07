@@ -48,6 +48,9 @@ DEFAULT_LEVELS: tuple[str, ...] = ("L3", "L1", "T12")
 _EDGE_CONTACT_MM: float = 5.0
 # Without a body mask, the body is the largest connected region above this HU.
 _BODY_HU: float = -500.0
+# A vertebra whose largest connected part is smaller than this is only stray labelled
+# voxels, not a vertebra in the scan (a lumbar vertebral body alone is about 20-40 cm^3).
+_MIN_VERTEBRA_CM3: float = 5.0
 # Axes more than this far from the scanner axes make "an axial slice" ambiguous.
 _OBLIQUE_DEG: float = 5.0
 
@@ -240,6 +243,26 @@ def _resolve_tissues(
     return tissues, notes
 
 
+def _largest_part(mask: Any) -> tuple[Any, int]:
+    """The largest connected part of *mask*, and how many parts were dropped.
+
+    Segmentations, reference ones included, often carry a few stray voxels of a label
+    far from the structure; they would stretch its extent and move its centre.
+    """
+    # Labelling only the bounding box is orders of magnitude faster than the volume.
+    corners: Any = np.argwhere(mask)
+    low, high = corners.min(axis=0), corners.max(axis=0) + 1
+    box = tuple(slice(int(a), int(b)) for a, b in zip(low, high, strict=True))
+    labelled, count = cast(tuple[Any, int], ndimage.label(np.ascontiguousarray(mask[box])))  # pyright: ignore[reportUnknownMemberType]
+    if count <= 1:
+        return mask, 0
+    sizes = np.bincount(labelled.ravel())
+    sizes[0] = 0
+    largest = np.zeros(mask.shape, dtype=bool)
+    largest[box] = labelled == int(np.argmax(sizes))
+    return largest, count - 1
+
+
 def _edge_contact_mm(body: Any, pixel_mm: tuple[float, float]) -> float:
     """Length of the image border the body touches, on one slice (mm)."""
     rows = int(np.count_nonzero(body[0, :])) + int(np.count_nonzero(body[-1, :]))
@@ -398,11 +421,21 @@ def measure_body_composition(
             entry["note"] = f"{name} is not among the masks passed."
             continue
         vertebra = masks.mask(name)
-        along = np.moveaxis(vertebra, geo.si_axis, 0)
-        present = np.flatnonzero(along.reshape(along.shape[0], -1).any(axis=1))
-        if present.size == 0:
+        if not vertebra.any():
             entry["note"] = f"{name} is empty: the vertebra is not in this scan."
             continue
+        vertebra, dropped = _largest_part(vertebra)
+        volume_cm3 = float(np.count_nonzero(vertebra)) * pixel_cm2 * geo.slice_mm / 10.0
+        if dropped:
+            entry["stray_parts_ignored"] = dropped
+        if volume_cm3 < _MIN_VERTEBRA_CM3:
+            entry["note"] = (
+                f"{name} has only stray labelled voxels ({volume_cm3:.1f} cm^3), not a "
+                "vertebra: treated as not in the scan."
+            )
+            continue
+        along = np.moveaxis(vertebra, geo.si_axis, 0)
+        present = np.flatnonzero(along.reshape(along.shape[0], -1).any(axis=1))
         k_lo, k_hi = int(present[0]), int(present[-1])
         entry["extent_mm"] = round((k_hi - k_lo + 1) * geo.slice_mm, 1)
         if k_lo == 0 or k_hi == geo.n_slices - 1:
