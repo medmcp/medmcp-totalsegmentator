@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Body composition: `measure_body_composition` gives muscle and fat area (cm²) and mean/SD HU on the slice through a vertebral body (L3, L1, T12, ...), says which levels the scan fully covers and which it uses, and writes a CSV and a QC overlay. Before, there was no measurement at a vertebral level.
 - Tissue types: `segment_anatomy` runs `tissue_types` and `tissue_4_types` with the user's own TotalSegmentator licence and weights placed in the workspace, and otherwise answers `weights_required` with the setup steps. Before, these tasks were refused.
+- CT selection: `check_ct_series` labels CT volumes as diagnostic, PET/CT or SPECT/CT attenuation CT, planning CT or derived images from their dcm2niix sidecars, and a `body-composition` skill covers the whole workflow. Before, nothing told these CTs apart.
 
 ## [0.1.0] - 2026-12-09
 
