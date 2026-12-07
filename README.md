@@ -25,6 +25,8 @@ Whole-body anatomy segmentation for the [medmcp](https://github.com/medmcp) ecos
 | `list_segmentation_tasks` | List every available task with its modality and structure count | — | 31 tasks |
 | `list_task_structures` | Exact structure names a task produces, in label order | `task: str` | Structure list |
 | `find_structures` | Find which tasks produce a named structure | `query: str` | Matching structures → tasks, plus any matches only a non-bundled model could produce |
+| `measure_body_composition` | Muscle and fat area (cm²) and mean/SD HU on the slice (or slab) through a vertebral body centre, with a coverage check per level | `ct_path: Path`, `segmentations: list[Path]`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `muscle_hu = [-29,150]`, `fat_hu = [-190,-30]`, `apply_hu_window: bool`, `output_dir: Path?` | Per level: coverage (`full`/`cut`/`not_found`), body cut at the image edge, per tissue area, mean/SD HU and source; the recommended level and why; a CSV and a QC overlay |
+| `check_ct_series` | Label CT volumes as diagnostic or as the CT of a PET/CT or SPECT/CT, from their dcm2niix sidecars | `ct_paths: list[Path]` | Per series: verdict, evidence, kernel class, tube current, slice spacing; the preferred series |
 
 ## Where outputs go
 
@@ -137,6 +139,7 @@ Skills are SKILL.md files the agent loads on demand to follow multi-step workflo
 | Skill name | Description |
 |---|---|
 | `segment-anatomy` | Workflow for anatomy segmentation and structure volumetry. Covers resolving a named structure to a task before running anything (several tasks segment the same anatomy at different scope), matching CT/MR modality, narrowing a whole-body run with `structures`, and reading a volume out of the CSV in mm³. |
+| `body-composition` | Muscle and fat area and HU at a vertebral level for a cohort: picking the diagnostic CT rather than a PET/CT attenuation CT, segmenting vertebrae and tissues (with or without the licensed tissue model), fixing one level for all patients, quality checks, and the table for the statistics stack. |
 
 ---
 
@@ -175,8 +178,9 @@ Full third-party attribution belongs in [`NOTICE`](NOTICE).
   preview-rendering, HTML-reporting and radiomics dependencies are not installed.
 - The discovery tools (`list_*`, `find_structures`) are pure data lookups — no GPU, no
   model load.
-- **Runs fully offline.** Every model is baked into the image, nothing is downloaded at
-  run time, and TotalSegmentator's usage reporting is switched off.
+- **Runs fully offline.** Every bundled model is baked into the image, nothing is
+  downloaded at run time, and TotalSegmentator's usage reporting is switched off. The
+  licensed tissue models are read from the workspace, never fetched.
 
 ---
 

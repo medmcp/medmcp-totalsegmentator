@@ -1693,6 +1693,7 @@ dependencies = [
     { name = "mcp" },
     { name = "nibabel" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "torch" },
     { name = "totalsegmentator" },
 ]
@@ -1722,6 +1723,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.19,<2" },
     { name = "nibabel", specifier = ">=5" },
     { name = "numpy", specifier = ">=1.24" },
+    { name = "scipy", specifier = ">=1.10" },
     { name = "torch", specifier = "==2.7.1", index = "https://download.pytorch.org/whl/cu128" },
     { name = "totalsegmentator", specifier = ">=2.18" },
 ]

@@ -19,6 +19,8 @@ EXPECTED: dict[str, Effect] = {
     "list_segmentation_tasks": "read_only",
     "list_task_structures": "read_only",
     "find_structures": "read_only",
+    "measure_body_composition": "writes_new",
+    "check_ct_series": "read_only",
 }
 
 # effect: (readOnlyHint, destructiveHint)

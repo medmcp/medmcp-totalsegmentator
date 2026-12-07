@@ -35,6 +35,9 @@ dependencies = [
     "mcp>=1.19,<2",
     "nibabel>=5",
     "numpy>=1.24",
+    # measure_body_composition finds the body outline (connected components) with
+    # scipy.ndimage. Already in the closure through nnU-Net; declared because we import it.
+    "scipy>=1.10",
     # TotalSegmentator itself is Apache-2.0, as are the pretrained weights for every
     # task this stack exposes. The license-gated tasks (see tools/_catalog.py) are
     # deliberately not reachable, so nothing here needs a license number.

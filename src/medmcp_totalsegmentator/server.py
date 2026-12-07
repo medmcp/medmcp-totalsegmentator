@@ -6,11 +6,13 @@ from mcp.server.fastmcp import FastMCP
 
 from medmcp_totalsegmentator import __version__
 from medmcp_totalsegmentator.effects import tool_effect
+from medmcp_totalsegmentator.tools.body_composition import measure_body_composition
 from medmcp_totalsegmentator.tools.catalog import (
     find_structures,
     list_segmentation_tasks,
     list_task_structures,
 )
+from medmcp_totalsegmentator.tools.ct_series import check_ct_series
 from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
 
 mcp = FastMCP("medmcp-totalsegmentator")
@@ -23,6 +25,8 @@ mcp.add_tool(segment_anatomy, **tool_effect("writes_new"))
 mcp.add_tool(list_segmentation_tasks, **tool_effect("read_only"))
 mcp.add_tool(list_task_structures, **tool_effect("read_only"))
 mcp.add_tool(find_structures, **tool_effect("read_only"))
+mcp.add_tool(measure_body_composition, **tool_effect("writes_new"))
+mcp.add_tool(check_ct_series, **tool_effect("read_only"))
 
 
 def server_config() -> dict[str, object]:
