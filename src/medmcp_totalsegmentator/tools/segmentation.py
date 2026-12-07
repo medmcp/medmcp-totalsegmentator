@@ -163,8 +163,9 @@ def _user_weights_problem(task: str, status: str, message: str) -> dict[str, Any
         "message": message,
         "_render": (
             "DISPLAY RULES -- follow exactly:\n"
-            f"Nothing was segmented: task {task!r} needs the user's own TotalSegmentator "
-            "licence and weights. Tell the user exactly this, keeping the numbered steps: "
+            f"Nothing was segmented ({status}): task {task!r} runs only with the user's "
+            "own TotalSegmentator licence and weights. Tell the user exactly this, keeping "
+            "any numbered steps: "
             + message
             + "\nNever ask the user for their licence number and never pass one to a tool.\n"
             "NEXT ACTION: Offer the licence-free alternative while they set it up: "
@@ -265,11 +266,13 @@ def segment_anatomy(
         raise FileNotFoundError(f"Input volume not found: {input_path}")
 
     user_home: Path | None = None
+    first_use: str | None = None
     if task in _catalog.USER_LICENCE_TASKS:
         info = _catalog.user_task_info(task)
         try:
             user_home = _user_weights.find_user_weights(task)
-        except _user_weights.UserWeightsMissingError as exc:
+            first_use = _user_weights.verify_user_weights(task, user_home)
+        except _user_weights.UserWeightsError as exc:
             return _user_weights_problem(task, exc.status, str(exc))
     else:
         info = _catalog.task_info(task)
@@ -279,6 +282,8 @@ def segment_anatomy(
 
     resolved = resolve_device(device)
     warnings: list[str] = []
+    if first_use:
+        warnings.append(first_use)
     if resolved == "cpu":
         note = cuda_unavailable_note()
         if note:

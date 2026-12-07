@@ -104,30 +104,39 @@ def _mark_border_structures(
 
 @contextlib.contextmanager
 def _totalseg_home(home: str | None):
-    """Point TotalSegmentator at the user's own home folder for one request.
+    """Point TotalSegmentator at the user's licence and weights for one request.
 
     Licence-gated tasks run from a folder the user copied into the workspace: its
     ``config.json`` holds their licence number (upstream checks it offline) and its
-    ``nnunet/results`` holds the weights. Upstream reads both variables at call time,
-    so setting them around one request is enough, and they are restored afterwards.
+    ``nnunet/results`` holds the weights. Upstream writes to its config on every run
+    (a prediction counter, and here the telemetry switch), so the user's file is never
+    used in place: it is copied into a per-run temporary home folder, which
+    ``TOTALSEG_HOME_DIR`` points at, and deleted afterwards. ``TOTALSEG_WEIGHTS_PATH``
+    points at the user's weights. Upstream reads both variables at call time, so
+    setting them around one request is enough; they are restored afterwards.
     """
     if not home:
         yield
         return
     import os
+    import shutil
+    import tempfile
 
     names = ("TOTALSEG_HOME_DIR", "TOTALSEG_WEIGHTS_PATH")
     saved = {name: os.environ.get(name) for name in names}
-    os.environ["TOTALSEG_HOME_DIR"] = home
-    os.environ["TOTALSEG_WEIGHTS_PATH"] = str(Path(home) / "nnunet" / "results")
-    try:
-        yield
-    finally:
-        for name, value in saved.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+    with tempfile.TemporaryDirectory(prefix="medmcp_totalseg_home_") as scratch:
+        # A byte copy: the licence number is never parsed or printed here.
+        shutil.copyfile(Path(home) / "config.json", Path(scratch) / "config.json")
+        os.environ["TOTALSEG_HOME_DIR"] = scratch
+        os.environ["TOTALSEG_WEIGHTS_PATH"] = str(Path(home) / "nnunet" / "results")
+        try:
+            yield
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def main() -> int:
@@ -144,8 +153,8 @@ def main() -> int:
 
 def _segment(request: dict, result_path: Path) -> int:
     """Run the segmentation of one request and write its result file."""
-    # Inside _totalseg_home: for a user-weights task this also switches off telemetry
-    # in the user's own config, which would otherwise send their licence number.
+    # Inside _totalseg_home: for a user-weights task this switches off telemetry in the
+    # per-run copy of the user's config (it would otherwise send their licence number).
     _silence_usage_stats()
 
     from totalsegmentator.python_api import totalsegmentator
