@@ -36,9 +36,10 @@ ENV_OVERRIDE = "MEDMCP_TOTALSEG_USER_DIR"
 CONFIG_FILE = "config.json"
 _CHECKPOINT = "checkpoint_final.pth"
 
-# Upstream licence numbers look like ``aca_`` + 14 characters. Anything of that shape
-# is removed from text before it reaches the chat.
-_LICENCE_PATTERN = re.compile(r"\b[a-z]{3}_[A-Za-z0-9]{6,}\b")
+# Upstream licence numbers are 18 characters: ``aca_`` + 14 letters and digits.
+# Anything of that shape (with a digit or capital, so identifiers such as
+# ``pin_memory`` in a traceback survive) is removed before text reaches the chat.
+_LICENCE_PATTERN = re.compile(r"\b[a-z]{3}_(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{14}\b")
 
 HANDS_OFF = (
     "Never ask the user for the licence number, never open, copy or print config.json, "
