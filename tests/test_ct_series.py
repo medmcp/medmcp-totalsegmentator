@@ -143,3 +143,16 @@ def test_missing_file_raises(tmp_path: Path) -> None:
     """Missing file raises."""
     with pytest.raises(FileNotFoundError):
         check_ct_series([tmp_path / "nope.nii.gz"])
+
+
+def test_dcm2niix_resampled_copy_uses_its_series_sidecar(tmp_path: Path) -> None:
+    """An ``_Eq_1`` copy (no sidecar of its own) is read with its series' sidecar."""
+    meta = {
+        "SeriesDescription": "CT Atten Cor Head IN",
+        "ConvolutionKernel": "SOFT",
+        "ImageType": ["ORIGINAL", "PRIMARY", "AXIAL"],
+    }
+    _series(tmp_path, "atten", meta)
+    copy = _series(tmp_path, "atten_Eq_1", None)
+    result = check_ct_series([copy])
+    assert result["series"][0]["verdict"] == "attenuation_correction_likely"
