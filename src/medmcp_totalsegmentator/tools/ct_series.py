@@ -67,13 +67,24 @@ def kernel_class(kernel: str | None) -> str:
     return "unknown"
 
 
+# dcm2niix writes resampled copies of an irregular or tilted series next to it
+# (``<name>_Eq_1``, ``<name>_Tilt_1``, ``<name>_Tilt_Eq_1``) without their own sidecar.
+_DCM2NIIX_COPY = re.compile(r"(_Tilt)?(_Eq)?_\d+$")
+
+
 def _sidecar(path: Path) -> dict[str, Any] | None:
-    candidate = path.with_name(nii_stem(path) + ".json")
-    try:
-        data: object = json.loads(candidate.read_text())
-    except (OSError, ValueError):
-        return None
-    return cast(dict[str, Any], data) if isinstance(data, dict) else None
+    stem = nii_stem(path)
+    candidates = [stem]
+    base = _DCM2NIIX_COPY.sub("", stem)
+    if base != stem:
+        candidates.append(base)
+    for name in candidates:
+        try:
+            data: object = json.loads(path.with_name(name + ".json").read_text())
+        except (OSError, ValueError):
+            continue
+        return cast(dict[str, Any], data) if isinstance(data, dict) else None
+    return None
 
 
 def _number(value: Any) -> float | None:
