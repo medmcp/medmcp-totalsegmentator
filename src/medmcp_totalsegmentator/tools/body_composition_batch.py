@@ -18,15 +18,27 @@ outline), plus the tissues: ``tissue_types`` when the user's own licence and wei
 set up (see :mod:`_user_weights`), otherwise the licence-free ``abdominal_muscles``. One
 source for the whole batch, decided when it starts.
 
-Each CT runs in its own process into ``<output_dir>/<case_id>/`` (the segmentations
-under ``segmentations/<task>/``, the single tool's CSV and overlay, ``qc.png``) and ends
-with a ``case.json`` record (done or failed, with the reason). A case that fails is
+Where it writes follows MedMCP's file convention (``_outputs``). The batch folder is
+the ``output_dir`` the user names, else
+``results/medmcp/totalsegmentator/<cases table stem>_bodycomp-batch/`` (or
+``bodycomp-batch/`` for a list of CTs). It holds the summary table and, per CT,
+``<case_id>/qc.png`` and ``<case_id>/case.json``. The segmentations and the single
+tool's overlay are images derived from the CT and go beside it
+(``<stem>_desc-totalseg_dseg.nii.gz``, ``<stem>_desc-totalsegvertebraebody_dseg.nii.gz``,
+..., ``<stem>_desc-bodycomp_dseg.nii.gz``), its CSV under
+``results/medmcp/totalsegmentator/<the CT's folders>/``; with a named ``output_dir``
+everything goes into ``<output_dir>/<case_id>/`` instead (the segmentations under
+``segmentations/<task>/``). Every file but ``case.json`` gets a ``.json`` sidecar. The
+job records live in ``<workspace>/.medmcp-workspace/totalsegmentator/jobs/``.
+
+Each CT runs in its own process and ends with a ``case.json`` record (done or failed,
+with the reason). A case that fails is
 recorded and the batch goes on. Calling the tool again with the same arguments
 continues: finished cases are skipped when their CT is the one recorded (path and size,
 then mtime or SHA-256); a case whose CT changed, and a failed one, runs again. A case
 measured with other levels or slab keeps its segmentations and is only measured again.
-``<output_dir>/body_composition.csv`` (one row per case, level and tissue) is rewritten
-as cases finish.
+``<batch folder>/body_composition.csv`` (one row per case, level and tissue) is
+rewritten as cases finish.
 """
 
 from __future__ import annotations
@@ -50,6 +62,7 @@ from medmcp_totalsegmentator.tools._cases import Case, find_cases
 from medmcp_totalsegmentator.tools._ts import Device, resolve_device
 from medmcp_totalsegmentator.tools._workspace import resolve_inside, workspace_root
 from medmcp_totalsegmentator.tools.body_composition import CSV_COLUMNS, DEFAULT_LEVELS, level_name
+from medmcp_totalsegmentator.tools.segmentation import STACK
 
 JsonDict = dict[str, Any]
 BatchSpeed = Literal["standard", "fast"]
@@ -60,6 +73,8 @@ SUMMARY_FILE = "body_composition.csv"
 CASE_RECORD = "case.json"
 QC_FILE = "qc.png"
 SEG_DIR = "segmentations"
+#: The default batch folder's name under ``results/medmcp/totalsegmentator/``.
+DEFAULT_BATCH = "bodycomp-batch"
 WAITING = "waiting_for_job_slot"
 _NIFTI_SUFFIXES = (".nii", ".nii.gz")
 _DEVICES = ("auto", "cuda", "mps", "cpu")
@@ -252,8 +267,20 @@ def job_id_for(output_dir: Path) -> str:
     return _jobs.job_id_for(output_dir)
 
 
+def default_output_dir(cases_path: str | None, workspace: Path | None = None) -> Path:
+    """The batch folder when the user names none (not created).
+
+    ``results/medmcp/totalsegmentator/<cases table stem>_bodycomp-batch``, or
+    ``.../bodycomp-batch`` for CTs given as a list, so the same call finds the same
+    folder (and job) again.
+    """
+    ws = workspace if workspace is not None else workspace_root()
+    name = _outputs.result_name(DEFAULT_BATCH, "", source=Path(cases_path) if cases_path else None)
+    return _outputs.results_root(ws) / STACK / name
+
+
 def prepare_batch(
-    output_dir: str,
+    output_dir: str | None = None,
     cases_path: str | None = None,
     cases: list[dict[str, Any]] | None = None,
     levels: list[str] | None = None,
@@ -285,7 +312,10 @@ def prepare_batch(
     if bad:
         raise ValueError(f"not vertebral levels: {', '.join(bad)} (use e.g. 'L3', 'T12')")
     ws = workspace_root()
-    out = resolve_inside(output_dir, "output_dir", ws)
+    named = output_dir is not None and bool(str(output_dir).strip())
+    out = resolve_inside(
+        str(output_dir) if named else default_output_dir(cases_path, ws), "output_dir", ws
+    )
     if out.exists() and not out.is_dir():
         raise ValueError(f"output_dir {out} exists and is not a folder")
     table = resolve_inside(cases_path, "cases_path", ws) if cases_path else None
@@ -311,6 +341,7 @@ def prepare_batch(
     states = {c.case_id: case_state(out / c.case_id, settings, c.as_dict()) for c in runnable}
     return {
         "output_dir": str(out),
+        "named_output_dir": named,
         "source": found.source,
         "settings": settings,
         "tissue_note": tissue_note,
@@ -449,9 +480,11 @@ def short_error(exc: BaseException) -> str:
 
 
 def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
-    """Segment and measure one CT into ``<output_dir>/<case_id>/``; write its ``case.json``.
+    """Segment and measure one CT; write its ``case.json`` into ``<batch folder>/<case_id>/``.
 
-    Never raises for a failing case: the reason goes into the record.
+    The segmentations and the measurement go where the single tools put them (beside
+    the CT, the CSV under ``results/``), or into the case folder when the user named
+    the batch folder. Never raises for a failing case: the reason goes into the record.
     """
     from medmcp_totalsegmentator.tools.body_composition import measure_body_composition
     from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
@@ -461,6 +494,8 @@ def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
     measurement: JsonDict = settings["measurement"]
     case_dir = Path(str(request["output_dir"])) / str(case["case_id"])
     case_dir.mkdir(parents=True, exist_ok=True)
+    # A folder the user named takes everything; else the convention's places.
+    named = bool(request.get("named_output_dir", True))
     prev = read_case(case_dir)
     reuse = _reusable_segmentations(prev, settings, case)
     segmentations: JsonDict = {}
@@ -486,7 +521,7 @@ def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
                 continue
             res = segment_anatomy(
                 Path(str(case["ct"])),
-                output_dir=case_dir / SEG_DIR / task,
+                output_dir=case_dir / SEG_DIR / task if named else None,
                 task=task,
                 speed=seg_settings["speeds"][task],
                 device=cast(Device, device),
@@ -502,7 +537,7 @@ def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
             [Path(str(p)) for p in segmentations.values()],
             levels=list(measurement["levels"]),
             slab_mm=float(measurement["slab_mm"]),
-            output_dir=case_dir,
+            output_dir=case_dir if named else None,
         )
         new = [str(w) for w in cast("list[Any]", measured.get("warnings") or [])]
         warnings.extend(w for w in new if w not in warnings)
@@ -519,11 +554,19 @@ def run_case(request: JsonDict, case: JsonDict) -> JsonDict:
                 "segmentations_reused": sorted(reuse),
             }
         )
-        qc_problem = write_qc(measured, case_dir / QC_FILE, _qc_title(case, measured))
+        qc_png = case_dir / QC_FILE
+        qc_problem = write_qc(measured, qc_png, _qc_title(case, measured))
         if qc_problem:
             warnings.append(qc_problem)
         else:
-            record["qc_png"] = str(case_dir / QC_FILE)
+            record["qc_png"] = str(qc_png)
+            _outputs.write_sidecar(
+                qc_png,
+                stack=STACK,
+                tool=TOOL,
+                sources=[str(case["ct"]), str(measured.get("overlay_path"))],
+                parameters={"levels": measurement["levels"], "slab_mm": measurement["slab_mm"]},
+            )
     except Exception as exc:
         record["error"] = short_error(exc)
     record["segmentations"] = segmentations
@@ -592,7 +635,7 @@ def _cell(value: Any) -> Any:
 
 
 def write_summary(request: JsonDict) -> Path:
-    """Rewrite ``<output_dir>/body_composition.csv`` from the case records."""
+    """Rewrite ``<batch folder>/body_composition.csv`` from the case records, with its sidecar."""
     out = Path(str(request["output_dir"]))
     out.mkdir(parents=True, exist_ok=True)
     path = out / SUMMARY_FILE
@@ -603,6 +646,18 @@ def write_summary(request: JsonDict) -> Path:
         for row in summary_rows(request):
             writer.writerow({k: _cell(row.get(k)) for k in SUMMARY_COLUMNS})
     tmp.replace(path)
+    _outputs.write_sidecar(
+        path,
+        stack=STACK,
+        tool=TOOL,
+        sources=[str(c["ct"]) for c in request["cases"]],
+        parameters={
+            "source": request.get("source"),
+            "segmentation": request["settings"]["segmentation"],
+            "measurement": request["settings"]["measurement"],
+            "device": request.get("device"),
+        },
+    )
     return path
 
 
@@ -659,7 +714,7 @@ def _launch(jdir: Path, arguments: JsonDict) -> subprocess.Popen[bytes]:
 
 
 def measure_body_composition_batch(
-    output_dir: str,
+    output_dir: str | None = None,
     cases_path: str | None = None,
     cases: list[dict[str, Any]] | None = None,
     levels: list[str] | None = None,
@@ -695,18 +750,27 @@ def measure_body_composition_batch(
 
     Every CT is checked first; ones that cannot run (missing file, not NIfTI, not 3D,
     outside the workspace) are listed in ``problems`` with the reason and do not run.
-    Each case goes to ``<output_dir>/<case_id>/`` (case_id = subject[_session]): the
-    segmentations, the single tool's CSV and overlay, ``qc.png`` (the measured slices
-    with the tissues in colour) and ``case.json``. ``<output_dir>/body_composition.csv``
-    has one row per CT, level and tissue (the single tool's columns plus case_id,
-    subject_id, status, recommended_level, error...) and fills as CTs finish. A CT that
-    fails is recorded with the reason and the batch goes on. Calling again with the same
-    arguments continues: finished CTs are skipped, failed ones retried, a finished CT
-    whose file changed since runs again (``n_rerun_inputs_changed``); with other levels
-    or slab_mm the segmentations are reused and only the measurement runs again.
+
+    Where it writes (MedMCP's file convention): the batch folder is ``output_dir`` when
+    the user names one, else ``results/medmcp/totalsegmentator/<cases table
+    stem>_bodycomp-batch/`` (``bodycomp-batch/`` for a list). Per CT (case_id =
+    subject[_session]) it holds ``<case_id>/qc.png`` (the measured slices with the
+    tissues in colour) and ``<case_id>/case.json``; the segmentations and the overlay go
+    beside the CT (``<stem>_desc-totalseg_dseg.nii.gz``, ...,
+    ``<stem>_desc-bodycomp_dseg.nii.gz``) and the CT's own CSV under
+    ``results/medmcp/totalsegmentator/<the CT's folders>/``, as the single tools put
+    them. A named ``output_dir`` takes all of it in ``<output_dir>/<case_id>/``.
+    ``body_composition.csv`` in the batch folder has one row per CT, level and tissue
+    (the single tool's columns plus case_id, subject_id, status, recommended_level,
+    error...) and fills as CTs finish. A CT that fails is recorded with the reason and
+    the batch goes on. Calling again with the same arguments continues: finished CTs are
+    skipped, failed ones retried, a finished CT whose file changed since runs again
+    (``n_rerun_inputs_changed``); with other levels or slab_mm the segmentations are
+    reused and only the measurement runs again.
 
     Args:
-        output_dir: Folder for the results, in the workspace (absolute path).
+        output_dir: A folder the user asked for, in the workspace (absolute path): every
+            output goes into it. Leave empty for the convention's places (above).
         cases_path: The CT list as CSV/TSV.
         cases: The CT list given directly, instead of cases_path.
         levels: Vertebrae to measure, in order of preference. Default

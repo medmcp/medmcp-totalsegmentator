@@ -316,6 +316,58 @@ def test_other_levels_reuse_the_segmentations(ws: Path, fake: FakeTotalSegmentat
     assert {r["level"] for r in _summary(ws)} == {"L3"}
 
 
+def test_without_output_dir_outputs_follow_the_file_convention(
+    ws: Path, fake: FakeTotalSegmentator
+) -> None:
+    """No output_dir: segmentations beside the CT, tables under results/, sidecars."""
+    table = _three(ws)
+    request = batch.prepare_batch(cases_path=str(table))
+    out = ws / "results/medmcp/totalsegmentator/cases_bodycomp-batch"
+    assert request["output_dir"] == str(out)
+    assert request["named_output_dir"] is False
+    assert batch.prepare_batch(cases_path=str(table))["job_id"] == request["job_id"]
+    rec = _run_all(request)[0]
+    assert rec["status"] == "done", rec.get("error")
+
+    ct_dir = ws / "ct"
+    assert rec["segmentations"] == {
+        "total": str(ct_dir / "p1_desc-totalseg_dseg.nii.gz"),
+        "vertebrae_body": str(ct_dir / "p1_desc-totalsegvertebraebody_dseg.nii.gz"),
+        "body": str(ct_dir / "p1_desc-totalsegbody_dseg.nii.gz"),
+        "abdominal_muscles": str(ct_dir / "p1_desc-totalsegabdominalmuscles_dseg.nii.gz"),
+    }
+    assert rec["overlay"] == str(ct_dir / "p1_desc-bodycomp_dseg.nii.gz")
+    assert rec["labels"] == str(ct_dir / "p1_desc-bodycomp_dseg.tsv")
+    case_csv = ws / "results/medmcp/totalsegmentator/ct/p1_bodycomp.csv"
+    assert rec["case_csv"] == str(case_csv) and case_csv.is_file()
+    assert rec["qc_png"] == str(out / "p1" / batch.QC_FILE)
+    assert (out / "p1" / "qc.json").is_file()
+    assert not (out / "p1" / batch.SEG_DIR).exists()
+
+    summary = out / batch.SUMMARY_FILE
+    assert summary.is_file()
+    record = json.loads((out / "body_composition.json").read_text())
+    assert record["GeneratedBy"][0]["Tool"] == batch.TOOL
+    assert record["Sources"] == [str(ct_dir / f"{s}.nii.gz") for s in ("p1", "p2", "p3")]
+
+    # Measuring again with other levels reuses the segmentations beside the CT.
+    again = batch.prepare_batch(cases_path=str(table), levels=["L3"])
+    n_runs = len(fake.tasks)
+    assert batch.run_case(again, again["cases"][0])["status"] == "done"
+    assert len(fake.tasks) == n_runs
+
+
+def test_job_records_live_in_the_workspace_state(ws: Path) -> None:
+    """Job records go to .medmcp-workspace; old ones in .medmcp are moved there."""
+    old = ws / ".medmcp" / "totalsegmentator" / "jobs" / "bodycomp-old-12345678"
+    old.mkdir(parents=True)
+    (old / _jobs.STATE_FILE).write_text("{}")
+    reg = _jobs.registry(ws / "out")
+    assert reg == ws / ".medmcp-workspace" / "totalsegmentator" / "jobs"
+    assert (reg / "bodycomp-old-12345678" / _jobs.STATE_FILE).is_file()
+    assert not old.exists()
+
+
 # ── the tools and the job ──────────────────────────────────────────────────────
 
 
