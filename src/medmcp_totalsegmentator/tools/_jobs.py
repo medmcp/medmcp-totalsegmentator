@@ -9,8 +9,10 @@ that needs nothing from the MCP server. It records its life in ``<registry>/<job
 - ``job.log`` -- the job's output (TotalSegmentator's console output included).
 - ``stop_requested`` -- written by ``stop_body_composition_batch``; the job checks for it.
 
-``<registry>`` is ``<workspace>/.medmcp/totalsegmentator/jobs`` (or, when no workspace
-can be determined, ``<output_dir>/.medmcp-totalsegmentator/jobs``). The status tool
+``<registry>`` is ``<workspace>/.medmcp-workspace/totalsegmentator/jobs`` (MedMCP's
+workspace state; records in the older ``<workspace>/.medmcp/totalsegmentator/jobs`` are
+moved there on first use), or, when no workspace can be determined,
+``<output_dir>/.medmcp-totalsegmentator/jobs``. The status tool
 reads only these files and the per-case records in the output folder, never in-process
 state, so it works from any container that mounts the workspace.
 """
@@ -27,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from medmcp_totalsegmentator import _outputs
 from medmcp_totalsegmentator.tools._workspace import workspace_root
 
 JsonDict = dict[str, Any]
@@ -50,7 +53,14 @@ def registry(output_dir: Path) -> Path:
     """Folder holding every job record (see the module docstring)."""
     ws = workspace_root()
     if ws is not None:
-        return ws / ".medmcp" / "totalsegmentator" / "jobs"
+        # create=False: the job makes its own folder when it starts.
+        return _outputs.state_dir(
+            "totalsegmentator",
+            "jobs",
+            legacy=[_outputs.legacy_state("totalsegmentator", "jobs")],
+            workspace=ws,
+            create=False,
+        )
     return output_dir / ".medmcp-totalsegmentator" / "jobs"
 
 

@@ -27,14 +27,18 @@ statistics stack (e.g. a Cox model with age, sex and stage).
      can be wrong; never pick silently.
 2. **More than a few CTs: one batch.** Write a table with one row per patient
    (`subject_id`, `ct`: the confirmed NIfTI path) and call
-   `measure_body_composition_batch(cases_path=..., output_dir=..., levels=[...])`. It is
+   `measure_body_composition_batch(cases_path=..., levels=[...])` (`output_dir` only
+   when the user names a folder). It is
    one background job (one approval) that runs steps 3 and 4 for every CT: task `total`
    (all structures), `vertebrae_body`, `body`, and `tissue_types` when the user's weights
    are set up, else the licence-free `abdominal_muscles` (one source for the whole
    batch; `tissue_source` says which). It checks every CT first and lists the ones it
    cannot run under `problems`. Follow it with `body_composition_batch_status(job_id)`;
-   `<output_dir>/body_composition.csv` (one row per patient, level and tissue, with
-   `status` and `error`) fills as CTs finish, with a `qc.png` per patient. Calling it
+   `body_composition.csv` in the batch folder (`summary_csv`; by default
+   `results/medmcp/totalsegmentator/<table name>_bodycomp-batch/`; one row per
+   patient, level and tissue, with `status` and `error`) fills as CTs finish, with a
+   `qc.png` per patient. The segmentations and overlays go beside each CT, as the
+   single tools put them. Calling it
    again with the same arguments continues; other `levels` or `slab_mm` reuse the
    segmentations. Do not segment and measure CT by CT for a cohort. For one or two CTs,
    or to look at one first, use steps 3 and 4 directly.

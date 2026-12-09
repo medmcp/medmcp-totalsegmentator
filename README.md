@@ -27,7 +27,7 @@ Whole-body anatomy segmentation for the [medmcp](https://github.com/medmcp) ecos
 | `find_structures` | Find which tasks produce a named structure | `query: str` | Matching structures → tasks, plus any matches only a non-bundled model could produce |
 | `measure_body_composition` | Muscle and fat area (cm²) and mean/SD HU on the slice (or slab) through a vertebral body centre, with a coverage check per level | `ct_path: Path`, `segmentations: list[Path]`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `muscle_hu = [-29,150]`, `fat_hu = [-190,-30]`, `apply_hu_window: bool`, `output_dir: Path?` | Per level: coverage (`full`/`cut`/`not_found`), body cut at the image edge, per tissue area, mean/SD HU and source; the recommended level and why; a CSV under `results/medmcp/totalsegmentator/` and a QC overlay `<stem>_desc-bodycomp_dseg.nii.gz` beside the CT, with sidecars |
 | `check_ct_series` | Label CT volumes as diagnostic or as the CT of a PET/CT or SPECT/CT, from their dcm2niix sidecars | `ct_paths: list[Path]` | Per series: verdict, evidence, kernel class, tube current, slice spacing; the preferred series |
-| `measure_body_composition_batch` | Body composition for many CTs as one background job: per CT the segmentations `measure_body_composition` needs (`total`, `vertebrae_body`, `body`, and `tissue_types` with the user's weights or else `abdominal_muscles`), then the measurement; continues where it stopped | `output_dir: str`, `cases_path: str?` (CSV/TSV: subject, CT path) or `cases: list?`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `speed: "standard"\|"fast"`, `device` | `job_id`; per CT a folder with the segmentations, the CSV, the overlay and `qc.png`; `body_composition.csv` (one row per CT, level and tissue, with status and error) that fills as CTs finish; input problems per CT |
+| `measure_body_composition_batch` | Body composition for many CTs as one background job: per CT the segmentations `measure_body_composition` needs (`total`, `vertebrae_body`, `body`, and `tissue_types` with the user's weights or else `abdominal_muscles`), then the measurement; continues where it stopped | `output_dir: str?`, `cases_path: str?` (CSV/TSV: subject, CT path) or `cases: list?`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `speed: "standard"\|"fast"`, `device` | `job_id`; per CT the segmentations and the overlay beside the CT, its CSV under `results/`, a `qc.png`; `body_composition.csv` in the batch folder (default `results/medmcp/totalsegmentator/<table>_bodycomp-batch/`) (one row per CT, level and tissue, with status and error) that fills as CTs finish; input problems per CT |
 | `body_composition_batch_status` | Progress of a batch (also by the MedMCP job id), from any chat | `job_id: str?` | Done, failed (with reasons), current CT, elapsed and remaining time, the summary CSV |
 | `stop_body_composition_batch` | Stop a running batch; finished CTs are kept | `job_id: str` | The status after the stop |
 
@@ -67,6 +67,14 @@ grid and goes beside it (`ct_desc-bodycomp_dseg.nii.gz`, `ct_desc-bodycomp_dseg.
 `results/medmcp/totalsegmentator/data/case01/ct_bodycomp.csv` with `ct_bodycomp.json`.
 It reads a label map through the `_dseg.tsv` beside it (or a `_labels.csv` from
 before the convention).
+
+`measure_body_composition_batch` puts each CT's segmentations, overlay and CSV in the
+same places. Its own files go to a batch folder,
+`results/medmcp/totalsegmentator/<cases table name>_bodycomp-batch/` (or the
+`output_dir` the user names, which then also takes the segmentations, per CT):
+`body_composition.csv` with `body_composition.json`, and per CT `<case_id>/qc.png`
+with `qc.json` and the case record `case.json`. Its job records are workspace state, in
+`<workspace>/.medmcp-workspace/totalsegmentator/jobs/`.
 
 ## Available tasks
 
