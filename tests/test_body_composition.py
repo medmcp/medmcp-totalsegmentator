@@ -271,3 +271,29 @@ def test_stray_voxels_do_not_move_or_cut_a_vertebra(ct: Path, tmp_path: Path) ->
     assert l3["stray_parts_ignored"] == 1
     assert t12_entry["coverage"] == "not_found"
     assert "stray" in t12_entry["note"]
+
+
+def test_listed_but_empty_muscle_labels_are_not_measured(ct: Path, tmp_path: Path) -> None:
+    """Muscle labels in the label table with no voxels: no 0 cm^2 row, a note instead."""
+    labels = _labels()
+    labels.pop("skeletal_muscle")
+    labels.pop("subcutaneous_fat")
+    labels["autochthon_left"] = np.zeros(SHAPE, bool)
+    labels["autochthon_right"] = np.zeros(SHAPE, bool)
+    seg = _write_multilabel(tmp_path, labels)
+
+    result = measure_body_composition(ct, [seg])
+    entry = next(e for e in result["levels"] if e["level"] == "L3")
+    assert "back_and_psoas_muscle" not in {t["tissue"] for t in entry["tissues"]}
+    assert any("labels but they are empty" in w for w in result["warnings"])
+
+
+def test_fast_is_refused_for_tasks_without_a_fast_model(ct: Path) -> None:
+    """A task upstream marks disallow_fast is refused up front with the fix."""
+    from medmcp_totalsegmentator.tools import _catalog
+    from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
+
+    no_fast = [t for t in _catalog.BUNDLED_TASKS if _catalog.fast_unavailable(t)]
+    assert no_fast
+    with pytest.raises(ValueError, match="speed='standard'"):
+        segment_anatomy(ct, task=no_fast[0], speed="fast")
