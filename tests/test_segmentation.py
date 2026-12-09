@@ -19,6 +19,13 @@ from medmcp_totalsegmentator.tools import segmentation
 from medmcp_totalsegmentator.tools.segmentation import segment_anatomy
 
 
+@pytest.fixture(autouse=True)
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The workspace is the test's tmp_path, so results never land on the host."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    return tmp_path
+
+
 @pytest.fixture
 def volume(tmp_path: Path) -> Path:
     """A stand-in NIfTI file. Never parsed — inference is faked."""
@@ -40,10 +47,17 @@ def _fake_run(
         request_file, result_file = Path(cmd[-2]), Path(cmd[-1])
         request = json.loads(request_file.read_text())
         captured["request"] = request
+        written: list[str] = []
         if returncode == 0:
             output = Path(request["output"])
-            output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(b"segmentation")
+            if request["multilabel"]:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(b"segmentation")
+            else:
+                output.mkdir(parents=True, exist_ok=True)
+                written = ["liver", "spleen"]
+                for name in written:
+                    (output / f"{name}.nii.gz").write_bytes(b"mask")
             stats_path = request.get("statistics_path")
             if stats_path and write_statistics:
                 Path(stats_path).write_text(
@@ -55,7 +69,9 @@ def _fake_run(
                         }
                     )
                 )
-            result_file.write_text(json.dumps({"output": str(output), "structures_written": []}))
+            result_file.write_text(
+                json.dumps({"output": str(output), "structures_written": written})
+            )
         return subprocess.CompletedProcess(list(cmd), returncode, "", stderr)
 
     return run
@@ -88,7 +104,7 @@ def test_unknown_structure_names_are_rejected(volume: Path) -> None:
 def test_successful_run_writes_multilabel_labels_and_volumes(
     volume: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The default run produces one labelled volume plus its two lookup CSVs."""
+    """The default run produces one labelled volume, its label table and a volume CSV."""
     captured: dict[str, Any] = {}
     monkeypatch.setattr(subprocess, "run", _fake_run(captured))
     out = tmp_path / "derivatives"
@@ -96,14 +112,15 @@ def test_successful_run_writes_multilabel_labels_and_volumes(
     result = segment_anatomy(volume, output_dir=out, device="cpu")
 
     assert result["output_kind"] == "multilabel"
-    assert result["segmentation_path"] == str(out / "sub-01_ct_dseg.nii.gz")
+    assert result["segmentation_path"] == str(out / "sub-01_ct_desc-totalseg_dseg.nii.gz")
     assert Path(result["segmentation_path"]).is_file()
     assert result["num_structures"] == 117
     assert result["device"] == "cpu"
 
     labels = Path(result["labels_path"] or "")
-    rows = list(csv.reader(labels.read_text().splitlines()))
-    assert rows[0] == ["label", "structure"]
+    assert labels == out / "sub-01_ct_desc-totalseg_dseg.tsv"
+    rows = list(csv.reader(labels.read_text().splitlines(), delimiter="\t"))
+    assert rows[0] == ["index", "name"]
     assert rows[1] == ["1", "spleen"]
     assert len(rows) == 118  # header + 117 structures
 
@@ -180,7 +197,7 @@ def test_separate_masks_mode_targets_a_directory(
     result = segment_anatomy(volume, separate_masks=True, device="cpu")
 
     assert result["output_kind"] == "separate_masks"
-    assert result["segmentation_path"].endswith("sub-01_ct_seg")
+    assert result["segmentation_path"].endswith("sub-01_ct_desc-totalseg")
     assert captured["request"]["multilabel"] is False
     assert result["labels_path"] is None
 
@@ -273,3 +290,152 @@ def test_a_fast_run_says_it_is_low_resolution(
     assert result["resolution_mm"] == 6.0
     assert "fastest (6 mm, low resolution)" in result["_render"]
     assert result["field_of_view_mm"] is None  # the stand-in file has no header
+
+
+# ── Where the outputs go (MedMCP's file convention) ──────────────────────────
+
+
+def _sidecar(path: Path) -> dict[str, Any]:
+    """The parsed sidecar beside *path* (``X.json`` for ``X.nii.gz``, ``X.csv`` or folder X)."""
+    name = path.name
+    for ext in (".nii.gz", ".csv"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+    loaded: dict[str, Any] = json.loads((path.parent / f"{name}.json").read_text())
+    return loaded
+
+
+def test_default_run_writes_beside_the_input_and_results_to_the_workspace(
+    volume: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Label map and label table beside the input; volume CSV under results/; sidecars."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+
+    result = segment_anatomy(volume, structures=["liver", "spleen"], device="cpu")
+
+    dseg = volume.parent / "sub-01_ct_desc-totalseg_dseg.nii.gz"
+    tsv = volume.parent / "sub-01_ct_desc-totalseg_dseg.tsv"
+    volumes = workspace / "results/medmcp/totalsegmentator/sub-01_ct_desc-totalseg_volumes.csv"
+    assert result["segmentation_path"] == str(dseg) and dseg.is_file()
+    assert result["labels_path"] == str(tsv) and tsv.is_file()
+    assert result["volumes_path"] == str(volumes) and volumes.is_file()
+    assert not (volume.parent / "sub-01_ct_labels.csv").exists()
+    assert result["mask_paths"] == []
+
+    dseg_sidecar = volume.parent / "sub-01_ct_desc-totalseg_dseg.json"
+    volumes_sidecar = volumes.with_name("sub-01_ct_desc-totalseg_volumes.json")
+    assert result["sidecar_paths"] == [str(dseg_sidecar), str(volumes_sidecar)]
+    record = _sidecar(dseg)
+    assert record["Sources"] == [str(volume)]
+    assert record["GeneratedBy"][0]["Name"] == "medmcp-totalsegmentator"
+    assert record["GeneratedBy"][0]["Tool"] == "segment_anatomy"
+    assert record["Parameters"]["task"] == "total"
+    assert record["Parameters"]["structures"] == ["liver", "spleen"]
+    assert record["Parameters"]["device"] == "cpu"
+    assert _sidecar(volumes)["Sources"] == [str(volume)]
+
+
+def test_a_named_output_dir_takes_every_output(
+    volume: Path, tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The folder the user asked for is used as is, with the convention's names inside."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+    out = tmp_path / "mine"
+
+    result = segment_anatomy(volume, output_dir=out, device="cpu")
+
+    assert result["segmentation_path"] == str(out / "sub-01_ct_desc-totalseg_dseg.nii.gz")
+    assert result["labels_path"] == str(out / "sub-01_ct_desc-totalseg_dseg.tsv")
+    assert result["volumes_path"] == str(out / "sub-01_ct_desc-totalseg_volumes.csv")
+    assert all(Path(p).parent == out and Path(p).is_file() for p in result["sidecar_paths"])
+    assert not (workspace / "results").exists()
+
+
+def test_separate_masks_go_into_a_set_folder_with_upstream_names(
+    volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One mask per structure, named as TotalSegmentator names them, in one folder."""
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(subprocess, "run", _fake_run(captured))
+
+    result = segment_anatomy(volume, separate_masks=True, device="cpu")
+
+    folder = volume.parent / "sub-01_ct_desc-totalseg"
+    assert captured["request"]["output"] == str(folder)
+    assert result["segmentation_path"] == str(folder)
+    assert result["mask_paths"] == [str(folder / "liver.nii.gz"), str(folder / "spleen.nii.gz")]
+    assert all(Path(p).is_file() for p in result["mask_paths"])
+    assert result["structures"] == ["liver", "spleen"]
+    sidecar = volume.parent / "sub-01_ct_desc-totalseg.json"
+    assert str(sidecar) in result["sidecar_paths"]
+    assert _sidecar(folder)["Parameters"]["separate_masks"] is True
+    assert not list(folder.glob("*.json")), "the set folder gets one sidecar, beside it"
+
+
+def test_each_task_has_its_own_desc_so_runs_do_not_collide(
+    volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A focused task on the same image writes beside, not over, the whole-body run."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+
+    total = segment_anatomy(volume, device="cuda")
+    vessels = segment_anatomy(volume, task="liver_vessels", device="cuda")
+
+    assert vessels["segmentation_path"] == str(
+        volume.parent / "sub-01_ct_desc-totalseglivervessels_dseg.nii.gz"
+    )
+    assert total["segmentation_path"] != vessels["segmentation_path"]
+    assert total["volumes_path"] != vessels["volumes_path"]
+    tsv = Path(vessels["labels_path"] or "").read_text().splitlines()
+    assert tsv[0] == "index\tname" and len(tsv) == 3  # liver_vessels, liver_tumor
+
+
+def test_method_desc() -> None:
+    """``total`` is plain ``totalseg``; other tasks add their name, alphanumeric."""
+    assert segmentation.method_desc("total") == "totalseg"
+    assert segmentation.method_desc("total_mr") == "totalsegtotalmr"
+    assert segmentation.method_desc("lung_vessels_LEGACY") == "totalseglungvesselslegacy"
+
+
+def test_rerunning_replaces_the_earlier_files(
+    volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same task on the same image writes the same names again."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+    first = segment_anatomy(volume, device="cuda")
+    second = segment_anatomy(volume, device="cuda")
+    assert first["segmentation_path"] == second["segmentation_path"]
+    assert first["sidecar_paths"] == second["sidecar_paths"]
+
+
+def test_failed_run_leaves_no_empty_mask_folder(
+    volume: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The set folder made for a run that failed is removed again."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}, returncode=1, stderr="boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        segment_anatomy(volume, separate_masks=True, device="cuda")
+    assert not (volume.parent / "sub-01_ct_desc-totalseg").exists()
+
+
+def test_an_unwritable_input_folder_sends_derivatives_to_results(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read-only data folder: the segmentation goes under results/medmcp/derived/."""
+    import os
+
+    if os.geteuid() == 0:
+        pytest.skip("root can write anywhere")
+    data = tmp_path / "data"
+    data.mkdir()
+    ct = data / "ct.nii.gz"
+    ct.write_bytes(b"not-a-real-nifti")
+    data.chmod(0o555)
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+    try:
+        result = segment_anatomy(ct, device="cuda")
+    finally:
+        data.chmod(0o755)
+    expected = workspace / "results/medmcp/derived/data/ct_desc-totalseg_dseg.nii.gz"
+    assert result["segmentation_path"] == str(expected)
+    assert any("cannot be written" in w for w in result["warnings"])

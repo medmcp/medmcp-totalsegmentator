@@ -14,6 +14,24 @@ networking denied.
 
 **Not licensed for clinical use.** TotalSegmentator is not a medical device.
 
+### Changed
+
+- `segment_anatomy` follows MedMCP's file convention (`_outputs.py`, copied from
+  medmcp-template). What it produces is unchanged; names and places are new. The
+  method is `desc-totalseg` for `total` and `desc-totalseg<task>` for every other task
+  (`desc-totalseglivervessels`), so two tasks on one image no longer overwrite each
+  other. Every output gets a `.json` sidecar (sources, tool, settings), and the result
+  also returns `mask_paths` and `sidecar_paths`. An `output_dir` the user gives still
+  takes everything, with the new names inside.
+
+  | Output (input `ct.nii.gz`, task `total`) | Before | After |
+  |---|---|---|
+  | Label map | `ct_dseg.nii.gz` beside the input | `ct_desc-totalseg_dseg.nii.gz` beside the input |
+  | Label table | `ct_labels.csv` (`label`, `structure`) | `ct_desc-totalseg_dseg.tsv` (`index`, `name`) |
+  | One mask per structure | folder `ct_seg/` | folder `ct_desc-totalseg/` (same file names inside) |
+  | Volume CSV | `ct_volumes.csv` beside the input | `results/medmcp/totalsegmentator/ct_desc-totalseg_volumes.csv` |
+  | Sidecars | none | `ct_desc-totalseg_dseg.json`, `ct_desc-totalseg.json`, `ct_desc-totalseg_volumes.json` |
+
 ### Added
 
 - Releases: a version tag publishes the image as `:X.Y.Z`, `:X.Y` and `:latest`, signed, with a GitHub Release, and the stack reports its own version to MedMCP. Before, it reported the mcp library's version.

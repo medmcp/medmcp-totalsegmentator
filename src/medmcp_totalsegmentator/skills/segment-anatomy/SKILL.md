@@ -58,10 +58,18 @@ already specific.
   for triage and for CPU runs. Anything small — adrenal glands, vessels, nodules —
   needs `"standard"`. Never quote a volume measured at `"fastest"` as a real number
   without saying which resolution produced it.
-- **Output is one multilabel volume by default** (`*_dseg.nii.gz`), which the
-  workspace viewer renders directly as a labelled overlay — offer to open it. The
-  label index → name mapping is the CSV at `labels_path`. Only pass
-  `separate_masks=True` when a downstream tool actually needs one file per structure.
+- **Output is one multilabel volume by default** (`<stem>_desc-totalseg_dseg.nii.gz`
+  beside the input), which the workspace viewer renders directly as a labelled
+  overlay — offer to open it. The label index → name table is the `_dseg.tsv` at
+  `labels_path` (columns `index`, `name`). Only pass `separate_masks=True` when a
+  downstream tool actually needs one file per structure: the masks then go into the
+  folder `<stem>_desc-totalseg/` beside the input, under TotalSegmentator's names
+  (`liver.nii.gz`), listed in `mask_paths`.
+- **Use the paths the result returns.** The volume CSV is in
+  `results/medmcp/totalsegmentator/`, not beside the input; tasks other than `total`
+  name their files `desc-totalseg<task>` (`…_desc-totalseglivervessels_dseg.nii.gz`).
+  Pass `segmentation_path`, `labels_path` and `volumes_path` on as given instead of
+  building a name. Only pass `output_dir` when the user named a folder.
 - **Comparing volumes across subjects** — raw mm³ scales with body size. For cohort
   comparisons normalise (e.g. by height, or by a reference structure) and say which
   normalisation you used.
