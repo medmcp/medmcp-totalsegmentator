@@ -183,13 +183,17 @@ def source_stem(source: str | Path) -> str:
     """The name derived files start with: the file name without its extension.
 
     A DICOM series (a folder, or one of its slices) is named after its folder.
+    A trailing ``_`` or ``-`` is dropped (dcm2niix names a volume with no series
+    description ``3000534_``), so the next part never follows a doubled separator.
     """
     path = Path(source)
     if _is_series_file(path):
-        return path.parent.name
-    if path.is_dir():
-        return path.name
-    return split_extension(path.name)[0]
+        stem = path.parent.name
+    elif path.is_dir():
+        stem = path.name
+    else:
+        stem = split_extension(path.name)[0]
+    return stem.rstrip("_-") or stem
 
 
 def entity_value(value: str) -> str:

@@ -67,6 +67,7 @@ networking denied.
 
 ### Fixed
 
+- Output names: a source whose name ends in `_` or `-` (dcm2niix's `3000534_.nii.gz`) no longer gives a doubled separator (`3000534__desc-…`); `_outputs.py` from medmcp-template.
 - Organs cut off by the edge of the scan were missing from the volume CSV; they are now
   listed with their measured volume, `at_border = true` and a warning that it is a lower bound.
 - The arm64 image could not be built at all. TotalSegmentator requires `fury<2`, whose
