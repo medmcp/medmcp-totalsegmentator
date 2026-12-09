@@ -139,7 +139,10 @@ def detect_workspace_mount(mountinfo: Path = Path("/proc/self/mountinfo")) -> Pa
             mount_point == p or mount_point.startswith(p + "/") for p in _SYSTEM_MOUNT_PREFIXES
         ):
             continue
-        if not Path(mount_point).is_dir():
+        try:
+            if not Path(mount_point).is_dir():
+                continue
+        except OSError:  # another user's mount: not ours, and not the workspace
             continue
         candidates.append(mount_point.rstrip("/"))
     top = sorted(
@@ -275,7 +278,7 @@ def result_name(what: str, ext: str, source: str | Path | None = None) -> str:
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", what).strip("-._")
     if not safe:
         raise ValueError(f"no usable characters in {what!r}")
-    if not ext.startswith("."):
+    if ext and not ext.startswith("."):
         ext = "." + ext
     return (f"{source_stem(source)}_{safe}" if source is not None else safe) + ext
 
