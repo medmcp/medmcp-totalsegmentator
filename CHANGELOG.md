@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - Body composition: `measure_body_composition` gives muscle and fat area (cm²) and mean/SD HU on the slice through a vertebral body (L3, L1, T12, ...), says which levels the scan fully covers and which it uses, and writes a CSV (`results/medmcp/totalsegmentator/<the CT's folders>/<stem>_bodycomp.csv`) and a QC overlay beside the CT (`<stem>_desc-bodycomp_dseg.nii.gz` with its `.tsv`), each with a `.json` sidecar. Before, there was no measurement at a vertebral level.
