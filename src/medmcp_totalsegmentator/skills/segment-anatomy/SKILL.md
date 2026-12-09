@@ -65,8 +65,9 @@ already specific.
   downstream tool actually needs one file per structure: the masks then go into the
   folder `<stem>_desc-totalseg/` beside the input, under TotalSegmentator's names
   (`liver.nii.gz`), listed in `mask_paths`.
-- **Use the paths the result returns.** The volume CSV is in
-  `results/medmcp/totalsegmentator/`, not beside the input; tasks other than `total`
+- **Use the paths the result returns.** The volume CSV is under
+  `results/medmcp/totalsegmentator/<the input's folders>/`, not beside the input
+  (`data/case01/ct.nii.gz` → `…/totalsegmentator/data/case01/ct_desc-totalseg_volumes.csv`); tasks other than `total`
   name their files `desc-totalseg<task>` (`…_desc-totalseglivervessels_dseg.nii.gz`).
   Pass `segmentation_path`, `labels_path` and `volumes_path` on as given instead of
   building a name. Only pass `output_dir` when the user named a folder.

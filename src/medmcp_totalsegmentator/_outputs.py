@@ -27,8 +27,9 @@ Rules, in the order a tool applies them:
    A DICOM series is a folder: its derivatives go beside the folder. A source
    folder that cannot be written to sends them to
    ``results/medmcp/derived/<the source folder's path>``.
-3. Everything else goes to ``results/medmcp/<stack>/``, named
-   ``[<source stem>_]<what>.<ext>``.
+3. Everything else goes to ``results/medmcp/<stack>/``: a group's results
+   directly, one case's under its source's folders
+   (``results/medmcp/<stack>/BraTS/patient01/FLAIR_<what>.<ext>``).
 4. Every file gets a ``.json`` sidecar: its sources, the tool, the settings.
 5. Workspace state (licences, weights, job records, a stack's own data) lives in
    ``.medmcp-workspace/``; a data folder's index stays in its own ``.medmcp/``.
@@ -266,9 +267,10 @@ def _default_ext(source: str | Path) -> str:
 def result_name(what: str, ext: str, source: str | Path | None = None) -> str:
     """The file name of a result that is not an image derivative.
 
-    ``[<source stem>_]<what><ext>``: ``patient01_FLAIR_lesion-volumes.csv`` for
-    one case, ``cox_edss6.csv`` for a group. *what* keeps letters, digits, ``.``,
-    ``_`` and ``-``; anything else becomes ``-``.
+    ``[<source stem>_]<what><ext>``: ``FLAIR_lesion-volumes.csv`` for one case
+    (:func:`result_path` puts it in the case's folder), ``cox_edss6.csv`` for a
+    group. *what* keeps letters, digits, ``.``, ``_`` and ``-``; anything else
+    becomes ``-``.
     """
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", what).strip("-._")
     if not safe:
@@ -405,9 +407,35 @@ def result_path(
     filename: str | None = None,
     workspace: Path | None = None,
 ) -> Path:
-    """The path of a non-image result, its folder created (see :func:`result_name`)."""
+    """The path of a non-image result, its folder created (name as :func:`result_name`).
+
+    A group's result goes straight into ``results/medmcp/<stack>/``. One case's
+    result (*source* given) goes under the same folders there as its source has
+    in the workspace, so cases whose files share a name (``patient01/FLAIR.nii.gz``,
+    ``patient02/FLAIR.nii.gz``) do not overwrite each other:
+    ``results/medmcp/neuro-ms/BraTS/patient01/FLAIR_lesion-stats.csv``. A named
+    *output_dir* takes the file as it is, a named *filename* replaces the name.
+    """
     folder = results_dir(stack, output_dir, workspace)
+    if source is not None and not (output_dir is not None and str(output_dir).strip()):
+        folder = folder / case_folder(source, workspace)
+        folder.mkdir(parents=True, exist_ok=True)
     return folder / (filename if filename else result_name(what, ext, source))
+
+
+def case_folder(source: str | Path, workspace: Path | None = None) -> Path:
+    """The folder a source lies in, relative to the workspace (a series: its folder's).
+
+    ``BraTS/patient01`` for ``<workspace>/BraTS/patient01/FLAIR.nii.gz``; for a
+    source outside the workspace its absolute folder without the leading ``/``.
+    """
+    path = Path(source).expanduser()
+    series = path.parent if _is_series_file(path) else path
+    folder = series.parent.resolve()
+    ws = workspace if workspace is not None else workspace_root()
+    if ws is not None and folder.is_relative_to(ws.resolve()):
+        return folder.relative_to(ws.resolve())
+    return Path(*folder.parts[1:])
 
 
 # ── Sidecars and label tables ─────────────────────────────────────────────────

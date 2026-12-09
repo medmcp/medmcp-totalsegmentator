@@ -44,8 +44,9 @@ input `data/case01/ct.nii.gz` and the default task `total`:
 │   │   └── …
 │   └── ct_desc-totalseg.json                what made the folder
 └── results/medmcp/totalsegmentator/
-    ├── ct_desc-totalseg_volumes.csv         volumes in mm³
-    └── ct_desc-totalseg_volumes.json
+    └── data/case01/                         the input's folders, so cases never collide
+        ├── ct_desc-totalseg_volumes.csv     volumes in mm³
+        └── ct_desc-totalseg_volumes.json
 ```
 
 Every other task names its outputs `desc-totalseg<task>` (letters and digits only):

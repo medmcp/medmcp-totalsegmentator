@@ -24,12 +24,12 @@ networking denied.
   also returns `mask_paths` and `sidecar_paths`. An `output_dir` the user gives still
   takes everything, with the new names inside.
 
-  | Output (input `ct.nii.gz`, task `total`) | Before | After |
+  | Output (input `data/case01/ct.nii.gz`, task `total`) | Before | After |
   |---|---|---|
   | Label map | `ct_dseg.nii.gz` beside the input | `ct_desc-totalseg_dseg.nii.gz` beside the input |
   | Label table | `ct_labels.csv` (`label`, `structure`) | `ct_desc-totalseg_dseg.tsv` (`index`, `name`) |
   | One mask per structure | folder `ct_seg/` | folder `ct_desc-totalseg/` (same file names inside) |
-  | Volume CSV | `ct_volumes.csv` beside the input | `results/medmcp/totalsegmentator/ct_desc-totalseg_volumes.csv` |
+  | Volume CSV | `ct_volumes.csv` beside the input | `results/medmcp/totalsegmentator/data/case01/ct_desc-totalseg_volumes.csv` (under the input's folders, so cases sharing a file name do not collide) |
   | Sidecars | none | `ct_desc-totalseg_dseg.json`, `ct_desc-totalseg.json`, `ct_desc-totalseg_volumes.json` |
 
 ### Added

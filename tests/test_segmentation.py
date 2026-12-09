@@ -315,6 +315,7 @@ def test_default_run_writes_beside_the_input_and_results_to_the_workspace(
 
     dseg = volume.parent / "sub-01_ct_desc-totalseg_dseg.nii.gz"
     tsv = volume.parent / "sub-01_ct_desc-totalseg_dseg.tsv"
+    # The stand-in lies at the workspace root, so its case folder is the results root.
     volumes = workspace / "results/medmcp/totalsegmentator/sub-01_ct_desc-totalseg_volumes.csv"
     assert result["segmentation_path"] == str(dseg) and dseg.is_file()
     assert result["labels_path"] == str(tsv) and tsv.is_file()
@@ -439,3 +440,22 @@ def test_an_unwritable_input_folder_sends_derivatives_to_results(
     expected = workspace / "results/medmcp/derived/data/ct_desc-totalseg_dseg.nii.gz"
     assert result["segmentation_path"] == str(expected)
     assert any("cannot be written" in w for w in result["warnings"])
+
+
+def test_volume_csvs_of_cases_sharing_a_file_name_do_not_collide(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``case01/ct.nii.gz`` and ``case02/ct.nii.gz`` keep their folders under results/."""
+    monkeypatch.setattr(subprocess, "run", _fake_run({}))
+    paths: list[str | None] = []
+    for case in ("case01", "case02"):
+        ct = workspace / "data" / case / "ct.nii.gz"
+        ct.parent.mkdir(parents=True)
+        ct.write_bytes(b"not-a-real-nifti")
+        paths.append(segment_anatomy(ct, device="cuda")["volumes_path"])
+    results = workspace / "results/medmcp/totalsegmentator/data"
+    assert paths == [
+        str(results / "case01/ct_desc-totalseg_volumes.csv"),
+        str(results / "case02/ct_desc-totalseg_volumes.csv"),
+    ]
+    assert all(Path(p or "").is_file() for p in paths)

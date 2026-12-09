@@ -6,7 +6,8 @@ container image, so a call never reaches the network.
 
 Outputs follow MedMCP's file convention (``_outputs``, NAMING.md in medmcp-template):
 the segmentation is an image derived from the input and goes beside it, the volume
-CSV is a table and goes to ``results/medmcp/totalsegmentator/``, and every output gets
+CSV is a table and goes to ``results/medmcp/totalsegmentator/<the input's folders>/``,
+and every output gets
 a ``.json`` sidecar saying what made it.
 """
 
@@ -176,14 +177,15 @@ def segment_anatomy(
     folder instead, which is what you want when a downstream tool consumes individual
     masks.
 
-    Where it writes (MedMCP's file convention), for an input ``ct.nii.gz`` and the
-    task ``total``:
+    Where it writes (MedMCP's file convention), for an input
+    ``<workspace>/data/case01/ct.nii.gz`` and the task ``total``:
 
     - beside the input: ``ct_desc-totalseg_dseg.nii.gz`` with its label table
       ``ct_desc-totalseg_dseg.tsv`` (``index``, ``name``), or with
       ``separate_masks=True`` the folder ``ct_desc-totalseg/`` holding
       TotalSegmentator's own mask names (``liver.nii.gz``, ``spleen.nii.gz``, ...);
-    - the volume table: ``results/medmcp/totalsegmentator/ct_desc-totalseg_volumes.csv``;
+    - the volume table, under the input's folders so cases never collide:
+      ``results/medmcp/totalsegmentator/data/case01/ct_desc-totalseg_volumes.csv``;
     - a ``.json`` sidecar beside each (for the mask folder: ``ct_desc-totalseg.json``).
 
     Other tasks name their outputs ``desc-totalseg<task>`` (``liver_vessels`` ->
@@ -199,7 +201,7 @@ def segment_anatomy(
         input_path: NIfTI volume to segment (``.nii`` or ``.nii.gz``).
         output_dir: A folder the user asked for: every output goes into it as is,
             under the names above. Leave empty for the convention: the segmentation
-            beside the input, the volume CSV in ``results/medmcp/totalsegmentator/``.
+            beside the input, the volume CSV under ``results/medmcp/totalsegmentator/``.
         task: Which segmentation task to run. Defaults to ``"total"`` (whole-body CT).
         structures: Restrict a ``total``/``total_mr`` run to these structure names
             (exact matches). Speeds the run up considerably. ``None`` segments all.
