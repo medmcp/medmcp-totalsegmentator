@@ -277,6 +277,10 @@ def segment_anatomy(
     else:
         info = _catalog.task_info(task)
     requested = _validate_structures(task, structures) if structures else []
+    if speed == "fast" and _catalog.fast_unavailable(task):
+        raise ValueError(
+            f"task {task!r} has no fast (3 mm) model; call again with speed='standard'."
+        )
 
     named_dir = Path(output_dir).expanduser().resolve() if output_dir else None
 

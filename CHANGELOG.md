@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tissue types: `segment_anatomy` runs `tissue_types` and `tissue_4_types` with the user's own TotalSegmentator licence and weights placed in the workspace, on a per-run copy of their config, refuses weights that changed since first use, and otherwise answers `weights_required` with the setup steps. Before, these tasks were refused.
 - CT selection: `check_ct_series` labels CT volumes as diagnostic, PET/CT or SPECT/CT attenuation CT, planning CT or derived images from their dcm2niix sidecars, and a `body-composition` skill covers the whole workflow. Before, nothing told these CTs apart.
 
+### Fixed
+
+- `segment_anatomy` refuses `speed="fast"` up front for tasks without a fast model (e.g. `vertebrae_body`, `abdominal_muscles`, `trunk_cavities`) and says to use `speed="standard"`. Before, it failed with a TotalSegmentator traceback.
+- `measure_body_composition` treats muscle labels that are listed but empty (a segmentation run with a `structures` subset) as not passed and says so. Before, it reported 0 cm² muscle.
+
 ## [0.1.0] - 2026-12-09
 
 First cut of `medmcp-totalsegmentator` — the whole-body anatomy stack for MedMCP. An

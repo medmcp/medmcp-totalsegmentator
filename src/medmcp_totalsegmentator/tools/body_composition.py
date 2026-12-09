@@ -170,6 +170,13 @@ def _resolve_tissues(
     tissues: list[_Tissue] = []
     notes: list[str] = []
     windows = {"muscle": muscle_hu, "fat": fat_hu}
+    # A label listed in the label table can still have no voxels (e.g. a segmentation
+    # run with a 'structures' subset): such masks count as not passed.
+    listed_empty = [
+        m
+        for m in (*_ABDOMINAL_MUSCLES, *_TOTAL_MUSCLES)
+        if masks.has(m) and not masks.mask(m).any()
+    ]
     for name, kind in _TISSUE_MODEL_CLASSES.items():
         if masks.has(name):
             tissues.append(
@@ -182,8 +189,8 @@ def _resolve_tissues(
                 )
             )
     if not masks.has("skeletal_muscle"):
-        abdominal = [m for m in _ABDOMINAL_MUSCLES if masks.has(m)]
-        partial = [m for m in _TOTAL_MUSCLES if masks.has(m)]
+        abdominal = [m for m in _ABDOMINAL_MUSCLES if masks.has(m) and m not in listed_empty]
+        partial = [m for m in _TOTAL_MUSCLES if masks.has(m) and m not in listed_empty]
         if abdominal:
             tissues.append(
                 _Tissue(
@@ -210,6 +217,12 @@ def _resolve_tissues(
             notes.append(
                 "No muscle masks were passed (skeletal_muscle from tissue_types, or the "
                 "abdominal_muscles task), so muscle was not measured."
+                + (
+                    " The segmentation lists muscle labels but they are empty (a "
+                    "'structures' subset?): segment without a subset to get them."
+                    if listed_empty
+                    else ""
+                )
             )
     if not any(masks.has(n) for n in ("subcutaneous_fat", "torso_fat")):
         if masks.has("body_trunc"):

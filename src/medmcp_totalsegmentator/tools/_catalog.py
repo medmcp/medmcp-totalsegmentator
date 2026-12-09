@@ -267,3 +267,8 @@ def weight_urls() -> list[str]:
             raise KeyError(f"No weights configuration for dataset id {dataset_id}.")
         urls.append(f"{_WEIGHTS_BASE_URL}/{config['version']}/{config['foldername']}.zip")
     return urls
+
+
+def fast_unavailable(task: str) -> bool:
+    """Upstream has no fast (3 mm) model for *task* (``disallow_fast`` in its config)."""
+    return bool(_TASK_CONFIGS.get(task, {}).get("disallow_fast"))
