@@ -21,6 +21,9 @@ EXPECTED: dict[str, Effect] = {
     "find_structures": "read_only",
     "measure_body_composition": "writes_new",
     "check_ct_series": "read_only",
+    "measure_body_composition_batch": "writes_new",
+    "body_composition_batch_status": "read_only",
+    "stop_body_composition_batch": "writes_new",
 }
 
 # effect: (readOnlyHint, destructiveHint)

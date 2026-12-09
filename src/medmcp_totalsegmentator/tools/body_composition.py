@@ -63,6 +63,29 @@ _OBLIQUE_DEG: float = 5.0
 #: The ``desc-`` value of the QC overlay, and the name of the measurement table.
 _DESC: str = "bodycomp"
 
+# The columns of the per-CT CSV (one row per level and tissue); the batch's summary
+# table has the same ones.
+CSV_COLUMNS: tuple[str, ...] = (
+    "level",
+    "coverage",
+    "centre_slice",
+    "centre_z_mm",
+    "centre_method",
+    "slices",
+    "slab_mm",
+    "body_edge_contact_mm",
+    "body_cut_in_plane",
+    "tissue",
+    "area_cm2",
+    "mask_area_cm2",
+    "mean_hu",
+    "sd_hu",
+    "n_voxels",
+    "hu_window",
+    "source",
+    "approximation",
+)
+
 _TISSUE_MODEL_CLASSES: dict[str, str] = {
     # class -> window kind
     "skeletal_muscle": "muscle",
@@ -162,7 +185,8 @@ def _ct_slices(ct: Any, geo: _Geometry, slices: list[int]) -> Any:
     return np.stack(out)
 
 
-def _level_name(level: str) -> str:
+def level_name(level: str) -> str:
+    """A level as the tools name it: ``"vertebrae_l3"`` or ``"l3"`` -> ``"L3"``."""
     name = level.strip()
     if name.lower().startswith("vertebrae_"):
         name = name[len("vertebrae_") :]
@@ -387,7 +411,7 @@ def measure_body_composition(
         raise FileNotFoundError(f"CT not found: {ct_path}")
     if not segmentations:
         raise ValueError("Pass at least one segmentation (the vertebrae from task 'total').")
-    wanted = [_level_name(lv) for lv in (levels or list(DEFAULT_LEVELS))]
+    wanted = [level_name(lv) for lv in (levels or list(DEFAULT_LEVELS))]
     if slab_mm < 0:
         raise ValueError("slab_mm must be 0 (single slice) or positive.")
     windows: dict[str, tuple[float, float]] = {}
@@ -569,28 +593,8 @@ def measure_body_composition(
 
     named_dir = Path(output_dir).expanduser().resolve() if output_dir else None
     csv_path = _outputs.result_path(STACK, _DESC, ".csv", source=ct_path, output_dir=named_dir)
-    columns = [
-        "level",
-        "coverage",
-        "centre_slice",
-        "centre_z_mm",
-        "centre_method",
-        "slices",
-        "slab_mm",
-        "body_edge_contact_mm",
-        "body_cut_in_plane",
-        "tissue",
-        "area_cm2",
-        "mask_area_cm2",
-        "mean_hu",
-        "sd_hu",
-        "n_voxels",
-        "hu_window",
-        "source",
-        "approximation",
-    ]
     with csv_path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             writer.writerow(row)

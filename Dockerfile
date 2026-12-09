@@ -11,8 +11,9 @@ ARG BASE_IMAGE=medmcp-base:dev
 FROM ${BASE_IMAGE} AS runtime
 
 # Stack metadata for one-click install/discovery (read via `docker inspect`, never
-# by executing the image).
-LABEL org.medmcp.stack='{"name": "medmcp-totalsegmentator", "gpu": true, "tool_timeout_sec": 7200, "skills_path": "/app/src/medmcp_totalsegmentator/skills"}'
+# by executing the image). "job": the core runs measure_body_composition_batch as a
+# background job container with `medmcp-totalsegmentator-job call <tool> <arguments>`.
+LABEL org.medmcp.stack='{"name": "medmcp-totalsegmentator", "gpu": true, "tool_timeout_sec": 7200, "skills_path": "/app/src/medmcp_totalsegmentator/skills", "job": {"command": ["medmcp-totalsegmentator-job", "call"], "tools": ["measure_body_composition_batch"], "watch_sec": 10}}'
 
 # What this image is: the stack version (pyproject's, passed in by the image workflow)
 # and the commit it was built from, as the standard OCI labels. A local build without
@@ -145,4 +146,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     UV_NO_SYNC=1
 
 # stdio MCP server. tini reaps the process and forwards signals; stdio passes through.
-ENTRYPOINT ["tini", "--", "medmcp-totalsegmentator"]
+# The server is the default COMMAND rather than part of the ENTRYPOINT so the same image
+# runs a background job (`medmcp-totalsegmentator-job call ...`, the label's "job" entry).
+ENTRYPOINT ["tini", "--"]
+CMD ["medmcp-totalsegmentator"]
