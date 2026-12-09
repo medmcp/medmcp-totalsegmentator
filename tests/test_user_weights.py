@@ -22,6 +22,12 @@ from tests.test_segmentation import _fake_run  # pyright: ignore[reportPrivateUs
 FAKE_NUMBER = "aca_ABCDEFGH123456"  # shaped like a licence number; not a real one
 
 
+@pytest.fixture(autouse=True)
+def _pinned_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # pyright: ignore[reportUnusedFunction]
+    """Pin the workspace: CI runners have extra mounts that detection would pick up."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+
+
 @pytest.fixture
 def volume(tmp_path: Path) -> Path:
     """A stand-in NIfTI file; inference is faked."""
