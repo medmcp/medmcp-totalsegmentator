@@ -33,7 +33,7 @@ def volume(tmp_path: Path) -> Path:
 @pytest.fixture
 def user_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The user-weights folder, pointed to by the override variable."""
-    root = tmp_path / "ws" / ".medmcp" / "models" / "totalsegmentator"
+    root = tmp_path / "ws" / ".medmcp-workspace" / "models" / "totalsegmentator"
     monkeypatch.setenv(_user_weights.ENV_OVERRIDE, str(root))
     return root
 
@@ -83,14 +83,33 @@ def test_no_workspace_names_the_default_location(
     monkeypatch.setattr(_user_weights, "workspace_root", lambda: None)
     result = segment_anatomy(volume, task="tissue_4_types")
     assert result["status"] == "weights_required"
-    assert "<workspace>/.medmcp/models/totalsegmentator" in result["message"]
+    assert "<workspace>/.medmcp-workspace/models/totalsegmentator" in result["message"]
 
 
 def test_workspace_default_location(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Workspace default location."""
     monkeypatch.delenv(_user_weights.ENV_OVERRIDE, raising=False)
     monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
-    assert _user_weights.user_dir() == tmp_path / ".medmcp" / "models" / "totalsegmentator"
+    expected = tmp_path / ".medmcp-workspace" / "models" / "totalsegmentator"
+    assert _user_weights.user_dir() == expected
+    assert not expected.exists()
+
+
+def test_weights_set_up_before_the_convention_are_still_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder in the old place is read where it is, and never moved."""
+    monkeypatch.delenv(_user_weights.ENV_OVERRIDE, raising=False)
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    legacy = tmp_path / ".medmcp" / "models" / "totalsegmentator"
+    _install(legacy)
+    assert _user_weights.find_user_weights("tissue_types") == legacy
+    assert (legacy / "config.json").is_file()
+    assert not (tmp_path / ".medmcp-workspace").exists()
+
+    current = tmp_path / ".medmcp-workspace" / "models" / "totalsegmentator"
+    _install(current)
+    assert _user_weights.find_user_weights("tissue_types") == current
 
 
 def test_weights_without_config_are_not_enough(user_dir: Path) -> None:
