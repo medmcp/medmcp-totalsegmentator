@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09
+
 First cut of `medmcp-totalsegmentator` — the whole-body anatomy stack for MedMCP. An
 MCP server exposing TotalSegmentator's CT and MR segmentation as tools an agent calls
 by name. All model weights are baked into the container image, so every tool runs with
