@@ -7,6 +7,11 @@ from mcp.server.fastmcp import FastMCP
 from medmcp_totalsegmentator import __version__
 from medmcp_totalsegmentator.effects import tool_effect
 from medmcp_totalsegmentator.tools.body_composition import measure_body_composition
+from medmcp_totalsegmentator.tools.body_composition_batch import (
+    body_composition_batch_status,
+    measure_body_composition_batch,
+    stop_body_composition_batch,
+)
 from medmcp_totalsegmentator.tools.catalog import (
     find_structures,
     list_segmentation_tasks,
@@ -27,6 +32,9 @@ mcp.add_tool(list_task_structures, **tool_effect("read_only"))
 mcp.add_tool(find_structures, **tool_effect("read_only"))
 mcp.add_tool(measure_body_composition, **tool_effect("writes_new"))
 mcp.add_tool(check_ct_series, **tool_effect("read_only"))
+mcp.add_tool(measure_body_composition_batch, **tool_effect("writes_new"))
+mcp.add_tool(body_composition_batch_status, **tool_effect("read_only"))
+mcp.add_tool(stop_body_composition_batch, **tool_effect("writes_new"))
 
 
 def server_config() -> dict[str, object]:

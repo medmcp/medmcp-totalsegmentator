@@ -1690,6 +1690,7 @@ name = "medmcp-totalsegmentator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "mcp" },
     { name = "nibabel" },
     { name = "numpy" },
@@ -1720,6 +1721,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.8" },
     { name = "mcp", specifier = ">=1.19,<2" },
     { name = "nibabel", specifier = ">=5" },
     { name = "numpy", specifier = ">=1.24" },

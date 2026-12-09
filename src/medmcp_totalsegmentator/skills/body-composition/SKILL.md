@@ -25,7 +25,20 @@ statistics stack (e.g. a Cox model with age, sex and stage).
      reconstruction.
    - Show the choice per patient and let the user confirm before segmenting. Headers
      can be wrong; never pick silently.
-2. **Segment.** All from `segment_anatomy`, on the chosen CT:
+2. **More than a few CTs: one batch.** Write a table with one row per patient
+   (`subject_id`, `ct`: the confirmed NIfTI path) and call
+   `measure_body_composition_batch(cases_path=..., output_dir=..., levels=[...])`. It is
+   one background job (one approval) that runs steps 3 and 4 for every CT: task `total`
+   (all structures), `vertebrae_body`, `body`, and `tissue_types` when the user's weights
+   are set up, else the licence-free `abdominal_muscles` (one source for the whole
+   batch; `tissue_source` says which). It checks every CT first and lists the ones it
+   cannot run under `problems`. Follow it with `body_composition_batch_status(job_id)`;
+   `<output_dir>/body_composition.csv` (one row per patient, level and tissue, with
+   `status` and `error`) fills as CTs finish, with a `qc.png` per patient. Calling it
+   again with the same arguments continues; other `levels` or `slab_mm` reuse the
+   segmentations. Do not segment and measure CT by CT for a cohort. For one or two CTs,
+   or to look at one first, use steps 3 and 4 directly.
+3. **Segment.** All from `segment_anatomy`, on the chosen CT:
    - Vertebrae (required): task `total` with
      `structures=["vertebrae_T10", ..., "vertebrae_L4"]` (narrow and fast), plus task
      `vertebrae_body` so the slice is centred on the vertebral body.
@@ -37,13 +50,13 @@ statistics stack (e.g. a Cox model with age, sex and stage).
      `body` (trunk outline; fat is then taken by HU threshold), optionally
      `trunk_cavities` (fat inside the abdominal cavity, a visceral-fat approximation).
      Say these are approximations of the tissue model.
-3. **Measure** with `measure_body_composition(ct_path, segmentations=[...the
+4. **Measure** with `measure_body_composition(ct_path, segmentations=[...the
    segmentation_path of each run...], levels=[...])`. Pass the paths the results
    return (the label maps sit beside the CT, each with its `_dseg.tsv`); do not build
    names. It reports per level whether the vertebra is fully in the
    scan (`coverage`), whether the body is cut off at the image edge, and the first
    usable level as `recommended_level` with `level_reason`.
-4. **Choose one level for the whole cohort, before looking at outcomes.** L3 is the
+5. **Choose one level for the whole cohort, before looking at outcomes.** L3 is the
    reference level, but a chest CT often stops above it; T12 or L1 is then the usual
    choice. Low-dose screening chest CTs often stop inside T12 too: if T12 is `cut` in
    many patients, offer a thoracic level (`levels=["T8", "T10"]`; the licence-free
@@ -51,13 +64,13 @@ statistics stack (e.g. a Cox model with age, sex and stage).
    the level, and use the same level, `slab_mm` and HU windows for everyone. Report the
    level and why. Patients where that level is not covered are missing data: say how
    many, do not substitute another level for them.
-5. **Check quality.** Open `overlay_path` over the CT in the viewer for a sample of
-   patients (and every flagged one). Relay every warning: a cut vertebra, a body cut at
+6. **Check quality.** Open `overlay_path` over the CT in the viewer (or the batch's
+   `qc_png`) for a sample of patients (and every flagged one). Relay every warning: a cut vertebra, a body cut at
    the image edge (fat is then a lower bound), approximations, a tilted gantry.
-6. **Hand the table to the statistics stack.** The CSVs are under
-   `results/medmcp/totalsegmentator/<the CT's folders>/`, the overlays beside the CTs.
-   Collect the `csv_path` rows of the chosen
-   level (one row per patient and tissue) into one table with the clinical variables.
+7. **Hand the table to the statistics stack.** Take the rows of the chosen level (the
+   batch's `body_composition.csv`, or the `csv_path` rows of single runs under
+   `results/medmcp/totalsegmentator/<the CT's folders>/`; one row per patient and
+   tissue) into one table with the clinical variables.
 
 ## Gotchas
 

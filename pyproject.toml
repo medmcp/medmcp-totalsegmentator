@@ -33,6 +33,10 @@ dependencies = [
     # medmcp stack imports. Lift the cap across the ecosystem at once, not here alone --
     # the core talks to all stacks through the same protocol version.
     "mcp>=1.19,<2",
+    # measure_body_composition_batch draws its QC pictures with matplotlib. Already in
+    # the closure through nnU-Net (and kept in the image for it); declared because we
+    # import it.
+    "matplotlib>=3.8",
     "nibabel>=5",
     "numpy>=1.24",
     # measure_body_composition finds the body outline (connected components) with
@@ -51,6 +55,10 @@ dependencies = [
 
 [project.scripts]
 medmcp-totalsegmentator = "medmcp_totalsegmentator.server:main"
+# Standalone background-job entrypoint (measure_body_composition_batch). Needs nothing
+# from the MCP server, so the same image runs it as a core-managed job container (the
+# image label's "job" entry).
+medmcp-totalsegmentator-job = "medmcp_totalsegmentator.job:main"
 
 [project.entry-points."medmcp.stacks"]
 medmcp-totalsegmentator = "medmcp_totalsegmentator.server:server_config"
