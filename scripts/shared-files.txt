@@ -40,3 +40,4 @@ SECURITY.md
 .github/workflows/template-drift.yml
 scripts/shared-files.txt
 scripts/sync-from-template.sh
+scripts/changelog_section.py
