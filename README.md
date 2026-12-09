@@ -21,10 +21,40 @@ Whole-body anatomy segmentation for the [medmcp](https://github.com/medmcp) ecos
 
 | Tool name | Description | Inputs | Outputs |
 |---|---|---|---|
-| `segment_anatomy` | Segment anatomical structures on a CT or MR volume | `input_path: Path`, `output_dir: Path?`, `task: str = "total"`, `structures: list[str]?`, `speed: "standard"\|"fast"\|"fastest"`, `device: "auto"\|"cuda"\|"mps"\|"cpu"`, `separate_masks: bool`, `compute_volumes: bool` | Multilabel `*_dseg.nii.gz` (or a directory of binary masks), a label→structure CSV, a per-structure volume CSV (mm³), the resolved device, and warnings |
+| `segment_anatomy` | Segment anatomical structures on a CT or MR volume | `input_path: Path`, `output_dir: Path?`, `task: str = "total"`, `structures: list[str]?`, `speed: "standard"\|"fast"\|"fastest"`, `device: "auto"\|"cuda"\|"mps"\|"cpu"`, `separate_masks: bool`, `compute_volumes: bool` | A multilabel `<stem>_desc-totalseg_dseg.nii.gz` with its label table `…_dseg.tsv` (or a folder `<stem>_desc-totalseg/` of binary masks), a per-structure volume CSV (mm³), a `.json` sidecar for each, the resolved device, and warnings ([where they go](#where-outputs-go)) |
 | `list_segmentation_tasks` | List every available task with its modality and structure count | — | 31 tasks |
 | `list_task_structures` | Exact structure names a task produces, in label order | `task: str` | Structure list |
 | `find_structures` | Find which tasks produce a named structure | `query: str` | Matching structures → tasks, plus any matches only a non-bundled model could produce |
+
+## Where outputs go
+
+`segment_anatomy` follows MedMCP's file convention
+([NAMING.md](https://github.com/medmcp/medmcp-template/blob/main/NAMING.md)). For an
+input `data/case01/ct.nii.gz` and the default task `total`:
+
+```
+<workspace>/
+├── data/case01/
+│   ├── ct.nii.gz                            the input
+│   ├── ct_desc-totalseg_dseg.nii.gz         the label map (default)
+│   ├── ct_desc-totalseg_dseg.tsv            its labels: index, name
+│   ├── ct_desc-totalseg_dseg.json           what made it
+│   ├── ct_desc-totalseg/                    separate_masks=True: one mask per structure,
+│   │   ├── liver.nii.gz                       named as TotalSegmentator names them
+│   │   └── …
+│   └── ct_desc-totalseg.json                what made the folder
+└── results/medmcp/totalsegmentator/
+    └── data/case01/                         the input's folders, so cases never collide
+        ├── ct_desc-totalseg_volumes.csv     volumes in mm³
+        └── ct_desc-totalseg_volumes.json
+```
+
+Every other task names its outputs `desc-totalseg<task>` (letters and digits only):
+`liver_vessels` writes `ct_desc-totalseglivervessels_dseg.nii.gz`, so different tasks
+on the same image never replace each other, while re-running one task replaces its own
+files. An `output_dir` the user names takes every output, under the same names. A
+source folder that cannot be written sends the segmentation to
+`results/medmcp/derived/<that folder>` and the result says so.
 
 ## Available tasks
 

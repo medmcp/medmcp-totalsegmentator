@@ -3,6 +3,12 @@
 Only the Apache-2.0 licensed tasks are reachable from here; the license policy and
 the reasons behind it live in :mod:`_catalog`. All weights are baked into the
 container image, so a call never reaches the network.
+
+Outputs follow MedMCP's file convention (``_outputs``, NAMING.md in medmcp-template):
+the segmentation is an image derived from the input and goes beside it, the volume
+CSV is a table and goes to ``results/medmcp/totalsegmentator/<the input's folders>/``,
+and every output gets
+a ``.json`` sidecar saying what made it.
 """
 
 import csv
@@ -13,6 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
+from medmcp_totalsegmentator import _outputs
 from medmcp_totalsegmentator.tools import _catalog
 from medmcp_totalsegmentator.tools._ts import (
     WHOLE_BODY_RESOLUTION_MM,
@@ -21,7 +28,6 @@ from medmcp_totalsegmentator.tools._ts import (
     cuda_unavailable_note,
     field_of_view_mm,
     modality_warning,
-    nii_stem,
     resolve_device,
     small_fov_warning,
     to_totalseg_device,
@@ -35,6 +41,11 @@ _ERROR_TAIL_LINES: int = 25
 # structures; upstream raises for anything else, so we check first and say why.
 _ROI_SUBSET_TASKS: tuple[str, ...] = ("total", "total_mr")
 
+#: The stack's short name in result paths and sidecars (``results/medmcp/<stack>/``).
+STACK: str = "totalsegmentator"
+#: The ``desc-`` value of the default whole-body CT task; other tasks append their name.
+_DESC: str = "totalseg"
+
 
 class SegmentationResult(TypedDict):
     """A completed segmentation run."""
@@ -46,6 +57,8 @@ class SegmentationResult(TypedDict):
     output_kind: Literal["multilabel", "separate_masks"]
     labels_path: str | None
     volumes_path: str | None
+    mask_paths: list[str]
+    sidecar_paths: list[str]
     num_structures: int
     structures: list[str]
     device: str
@@ -80,15 +93,22 @@ def _validate_structures(task: str, structures: list[str]) -> list[str]:
     return structures
 
 
-def _write_labels_csv(path: Path, task: str) -> Path:
-    """Write the label-index -> structure-name lookup for a multilabel segmentation."""
+def method_desc(task: str) -> str:
+    """The ``desc-`` value of a task's outputs: ``totalseg``, or ``totalseg<task>``.
+
+    The default whole-body CT task ``total`` is ``totalseg``; every other task adds
+    its own name, letters and digits only (``liver_vessels`` -> ``totalseglivervessels``,
+    ``total_mr`` -> ``totalsegtotalmr``). Different tasks run on the same image would
+    otherwise write the same file name and replace each other's label map and label
+    table, though they label different structures.
+    """
+    return _DESC if task == "total" else _outputs.method_value(f"{_DESC}{task}")
+
+
+def _write_label_table(dseg: Path, task: str) -> Path:
+    """Write the ``index``/``name`` table beside a multilabel segmentation (``_dseg.tsv``)."""
     structures = _catalog.structures_for(task)
-    with path.open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["label", "structure"])
-        for index, name in enumerate(structures, start=1):
-            writer.writerow([index, name])
-    return path
+    return _outputs.write_label_table(dseg, dict(enumerate(structures, start=1)))
 
 
 def _write_volumes_csv(statistics_path: Path, destination: Path) -> tuple[Path, list[str]] | None:
@@ -151,11 +171,26 @@ def segment_anatomy(
     Call ``list_segmentation_tasks`` to see them, or ``find_structures`` to look up
     which task produces a particular structure.
 
-    By default the result is a **single multilabel volume** (``*_dseg.nii.gz``) --
-    one file the workspace viewer renders directly as a labelled overlay -- plus a
-    CSV mapping each label index to its structure name. Set ``separate_masks=True``
-    to get one binary mask per structure in a directory instead, which is what you
-    want when a downstream tool consumes individual masks.
+    By default the result is a **single multilabel volume** -- one file the workspace
+    viewer renders directly as a labelled overlay -- plus a table naming each label
+    index. Set ``separate_masks=True`` to get one binary mask per structure in a
+    folder instead, which is what you want when a downstream tool consumes individual
+    masks.
+
+    Where it writes (MedMCP's file convention), for an input
+    ``<workspace>/data/case01/ct.nii.gz`` and the task ``total``:
+
+    - beside the input: ``ct_desc-totalseg_dseg.nii.gz`` with its label table
+      ``ct_desc-totalseg_dseg.tsv`` (``index``, ``name``), or with
+      ``separate_masks=True`` the folder ``ct_desc-totalseg/`` holding
+      TotalSegmentator's own mask names (``liver.nii.gz``, ``spleen.nii.gz``, ...);
+    - the volume table, under the input's folders so cases never collide:
+      ``results/medmcp/totalsegmentator/data/case01/ct_desc-totalseg_volumes.csv``;
+    - a ``.json`` sidecar beside each (for the mask folder: ``ct_desc-totalseg.json``).
+
+    Other tasks name their outputs ``desc-totalseg<task>`` (``liver_vessels`` ->
+    ``ct_desc-totalseglivervessels_dseg.nii.gz``), so they never replace each other.
+    Running the same task again replaces its earlier files.
 
     Runtime scales with the field of view. On a GPU a whole-body CT takes roughly a
     minute at ``speed="standard"``; on CPU it is far slower, so prefer ``"fast"``
@@ -164,7 +199,9 @@ def segment_anatomy(
 
     Args:
         input_path: NIfTI volume to segment (``.nii`` or ``.nii.gz``).
-        output_dir: Where to write results. Defaults to the input's own folder.
+        output_dir: A folder the user asked for: every output goes into it as is,
+            under the names above. Leave empty for the convention: the segmentation
+            beside the input, the volume CSV under ``results/medmcp/totalsegmentator/``.
         task: Which segmentation task to run. Defaults to ``"total"`` (whole-body CT).
         structures: Restrict a ``total``/``total_mr`` run to these structure names
             (exact matches). Speeds the run up considerably. ``None`` segments all.
@@ -178,10 +215,13 @@ def segment_anatomy(
             segmentation. Adds a little runtime.
 
     Returns:
-        Paths to the segmentation, the label lookup and the volume CSV, the structures
-        requested, the resolved device, the model's resolution (``resolution_mm`` for
-        the whole-body tasks) and the input's ``field_of_view_mm``, and any warnings
-        worth relaying (among them a field of view much smaller than a body scan).
+        Paths to the segmentation (``segmentation_path``: the label map, or the mask
+        folder), its label table (``labels_path``), the volume CSV (``volumes_path``),
+        the masks in the folder (``mask_paths``) and every sidecar written
+        (``sidecar_paths``); the structures requested, the resolved device, the
+        model's resolution (``resolution_mm`` for the whole-body tasks) and the
+        input's ``field_of_view_mm``, and any warnings worth relaying (among them a
+        field of view much smaller than a body scan).
 
     Raises:
         FileNotFoundError: if ``input_path`` does not exist.
@@ -195,8 +235,7 @@ def segment_anatomy(
     info = _catalog.task_info(task)
     requested = _validate_structures(task, structures) if structures else []
 
-    destination = Path(output_dir).expanduser().resolve() if output_dir else input_path.parent
-    destination.mkdir(parents=True, exist_ok=True)
+    named_dir = Path(output_dir).expanduser().resolve() if output_dir else None
 
     resolved = resolve_device(device)
     warnings: list[str] = []
@@ -218,9 +257,21 @@ def segment_anatomy(
         warnings.append(small_fov)
     resolution = WHOLE_BODY_RESOLUTION_MM[speed] if task in _ROI_SUBSET_TASKS else None
 
-    stem = nii_stem(input_path)
+    desc = method_desc(task)
     multilabel = not separate_masks
-    output = destination / f"{stem}_dseg.nii.gz" if multilabel else destination / f"{stem}_seg"
+    # The segmentation is always gzipped NIfTI, whatever the input's extension.
+    output = (
+        _outputs.derived_path(
+            input_path, desc=desc, suffix="dseg", ext=".nii.gz", output_dir=named_dir
+        )
+        if multilabel
+        else _outputs.derived_set_folder(input_path, desc=desc, output_dir=named_dir)
+    )
+    if named_dir is None and output.parent != input_path.parent:
+        warnings.append(
+            f"The input's folder ({input_path.parent}) cannot be written, so the "
+            f"segmentation went to {output.parent} instead."
+        )
 
     with tempfile.TemporaryDirectory(prefix="medmcp_totalseg_") as scratch:
         scratch_dir = Path(scratch)
@@ -253,13 +304,18 @@ def segment_anatomy(
             check=False,
         )
         if completed.returncode != 0 or not result_file.exists():
+            if output.is_dir() and not any(output.iterdir()):
+                output.rmdir()  # the mask folder made for this run, left empty
             tail = "\n".join(completed.stderr.strip().splitlines()[-_ERROR_TAIL_LINES:])
             raise RuntimeError(f"TotalSegmentator failed on {input_path.name}:\n{tail}")
         run_result: dict[str, Any] = json.loads(result_file.read_text())
 
         volumes_path: Path | None = None
         if statistics_path and statistics_path.exists():
-            written_csv = _write_volumes_csv(statistics_path, destination / f"{stem}_volumes.csv")
+            volumes_csv = _outputs.result_path(
+                STACK, f"desc-{desc}_volumes", ".csv", source=input_path, output_dir=named_dir
+            )
+            written_csv = _write_volumes_csv(statistics_path, volumes_csv)
             if written_csv is not None:
                 volumes_path, cut = written_csv
                 if cut:
@@ -267,10 +323,30 @@ def segment_anatomy(
 
     labels_path: Path | None = None
     if multilabel:
-        labels_path = _write_labels_csv(destination / f"{stem}_labels.csv", task)
+        labels_path = _write_label_table(output, task)
 
     written: list[str] = run_result.get("structures_written") or []
     reported = requested or written
+    mask_paths = [str(output / f"{name}.nii.gz") for name in written]
+
+    # The label table is described by the label map's sidecar (``X_dseg.json`` would
+    # be its sidecar's name too), so it gets none of its own.
+    parameters: dict[str, object] = {
+        "task": task,
+        "structures": requested or None,
+        "speed": speed,
+        "resolution_mm": resolution,
+        "device": resolved,
+        "separate_masks": separate_masks,
+        "compute_volumes": compute_volumes,
+    }
+    sidecars = [
+        _outputs.write_sidecar(
+            path, stack=STACK, tool="segment_anatomy", sources=[input_path], parameters=parameters
+        )
+        for path in (output, volumes_path)
+        if path is not None
+    ]
     volumes_line = "  Volumes: <volumes_path>\n" if volumes_path else ""
     model_line = (
         f"  Model:  {speed} ({resolution:g} mm"
@@ -287,6 +363,8 @@ def segment_anatomy(
         "output_kind": "multilabel" if multilabel else "separate_masks",
         "labels_path": str(labels_path) if labels_path else None,
         "volumes_path": str(volumes_path) if volumes_path else None,
+        "mask_paths": mask_paths,
+        "sidecar_paths": [str(path) for path in sidecars],
         "num_structures": len(requested) if requested else info["num_structures"],
         "structures": reported,
         "device": resolved,
