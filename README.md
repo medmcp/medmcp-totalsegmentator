@@ -25,7 +25,7 @@ Whole-body anatomy segmentation for the [medmcp](https://github.com/medmcp) ecos
 | `list_segmentation_tasks` | List every available task with its modality and structure count | — | 31 tasks |
 | `list_task_structures` | Exact structure names a task produces, in label order | `task: str` | Structure list |
 | `find_structures` | Find which tasks produce a named structure | `query: str` | Matching structures → tasks, plus any matches only a non-bundled model could produce |
-| `measure_body_composition` | Muscle and fat area (cm²) and mean/SD HU on the slice (or slab) through a vertebral body centre, with a coverage check per level | `ct_path: Path`, `segmentations: list[Path]`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `muscle_hu = [-29,150]`, `fat_hu = [-190,-30]`, `apply_hu_window: bool`, `output_dir: Path?` | Per level: coverage (`full`/`cut`/`not_found`), body cut at the image edge, per tissue area, mean/SD HU and source; the recommended level and why; a CSV and a QC overlay |
+| `measure_body_composition` | Muscle and fat area (cm²) and mean/SD HU on the slice (or slab) through a vertebral body centre, with a coverage check per level | `ct_path: Path`, `segmentations: list[Path]`, `levels: list[str] = ["L3","L1","T12"]`, `slab_mm: float = 0`, `muscle_hu = [-29,150]`, `fat_hu = [-190,-30]`, `apply_hu_window: bool`, `output_dir: Path?` | Per level: coverage (`full`/`cut`/`not_found`), body cut at the image edge, per tissue area, mean/SD HU and source; the recommended level and why; a CSV under `results/medmcp/totalsegmentator/` and a QC overlay `<stem>_desc-bodycomp_dseg.nii.gz` beside the CT, with sidecars |
 | `check_ct_series` | Label CT volumes as diagnostic or as the CT of a PET/CT or SPECT/CT, from their dcm2niix sidecars | `ct_paths: list[Path]` | Per series: verdict, evidence, kernel class, tube current, slice spacing; the preferred series |
 
 ## Where outputs go
@@ -57,6 +57,13 @@ on the same image never replace each other, while re-running one task replaces i
 files. An `output_dir` the user names takes every output, under the same names. A
 source folder that cannot be written sends the segmentation to
 `results/medmcp/derived/<that folder>` and the result says so.
+
+`measure_body_composition` does the same: its QC overlay is a label map on the CT's
+grid and goes beside it (`ct_desc-bodycomp_dseg.nii.gz`, `ct_desc-bodycomp_dseg.tsv`,
+`ct_desc-bodycomp_dseg.json`); its table goes to
+`results/medmcp/totalsegmentator/data/case01/ct_bodycomp.csv` with `ct_bodycomp.json`.
+It reads a label map through the `_dseg.tsv` beside it (or a `_labels.csv` from
+before the convention).
 
 ## Available tasks
 
