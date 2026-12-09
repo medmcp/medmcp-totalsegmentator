@@ -1,7 +1,8 @@
 """Reading segmentation masks by structure name, whatever form they were written in.
 
-``segment_anatomy`` writes either one multilabel volume (``*_dseg.nii.gz`` with a
-``*_labels.csv`` next to it) or a folder of binary masks (``<structure>.nii.gz``);
+``segment_anatomy`` writes either one multilabel volume (``*_dseg.nii.gz`` with its
+label table ``*_dseg.tsv`` next to it; before MedMCP's file convention a
+``*_labels.csv``) or a folder of binary masks (``<structure>.nii.gz``);
 reference datasets usually come as such a folder too. A :class:`MaskSet` indexes any
 mix of these by structure name and reads a mask only when it is asked for.
 """
@@ -15,6 +16,7 @@ from typing import Any, cast
 import nibabel as nib
 import numpy as np
 
+from medmcp_totalsegmentator import _outputs
 from medmcp_totalsegmentator.tools._ts import nii_stem
 
 _load = cast(Callable[[str], Any], nib.load)  # pyright: ignore[reportUnknownMemberType]
@@ -75,26 +77,36 @@ class MaskSet:
         return out
 
 
-def _labels_csv_for(path: Path) -> Path | None:
-    """The label lookup segment_anatomy writes next to a multilabel file."""
+def _label_table_for(path: Path) -> Path | None:
+    """The label table next to a multilabel file.
+
+    ``X_dseg.tsv`` (``index``, ``name``; MedMCP's file convention), else the
+    ``X_labels.csv`` (``label``, ``structure``) segment_anatomy wrote before it.
+    """
     stem = nii_stem(path)
     base = stem[: -len("_dseg")] if stem.endswith("_dseg") else stem
-    for candidate in (path.with_name(f"{base}_labels.csv"), path.with_name(f"{stem}_labels.csv")):
+    for candidate in (
+        _outputs.label_table_path(path),
+        path.with_name(f"{base}_labels.csv"),
+        path.with_name(f"{stem}_labels.csv"),
+    ):
         if candidate.is_file():
             return candidate
     return None
 
 
-def _read_labels_csv(path: Path) -> dict[int, str]:
+def _read_label_table(path: Path) -> dict[int, str]:
+    tsv = path.suffix.lower() == ".tsv"
+    index_key, name_key = ("index", "name") if tsv else ("label", "structure")
     with path.open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
+        rows = list(csv.DictReader(handle, delimiter="\t" if tsv else ","))
     out: dict[int, str] = {}
     for row in rows:
         try:
-            out[int(row["label"])] = row["structure"].strip()
+            out[int(row[index_key])] = row[name_key].strip()
         except (KeyError, ValueError) as exc:
             raise ValueError(
-                f"{path} is not a label lookup (needs columns label,structure)"
+                f"{path} is not a label table (needs columns {index_key},{name_key})"
             ) from exc
     return out
 
@@ -106,13 +118,14 @@ def _is_nifti(path: Path) -> bool:
 def collect_masks(paths: list[Path]) -> MaskSet:
     """Index the masks in *paths* by structure name.
 
-    Each path is one of: a multilabel ``*_dseg.nii.gz`` with its ``*_labels.csv``
-    next to it; a folder of binary masks named ``<structure>.nii.gz``; or one binary
-    mask named ``<structure>.nii.gz``. A later path wins when two give the same name.
+    Each path is one of: a multilabel ``*_dseg.nii.gz`` with its label table
+    (``*_dseg.tsv``, or an older ``*_labels.csv``) next to it; a folder of binary
+    masks named ``<structure>.nii.gz``; or one binary mask named
+    ``<structure>.nii.gz``. A later path wins when two give the same name.
 
     Raises:
         FileNotFoundError: a path does not exist.
-        ValueError: a multilabel file has no label lookup next to it.
+        ValueError: a multilabel file has no label table next to it.
     """
     masks = MaskSet()
     for raw in paths:
@@ -124,14 +137,14 @@ def collect_masks(paths: list[Path]) -> MaskSet:
             continue
         if not path.is_file():
             raise FileNotFoundError(f"Segmentation not found: {path}")
-        lookup = _labels_csv_for(path)
+        lookup = _label_table_for(path)
         if lookup is not None:
-            for label, name in _read_labels_csv(lookup).items():
+            for label, name in _read_label_table(lookup).items():
                 masks.sources[name] = _Source(path, label)
         elif nii_stem(path).endswith("_dseg"):
             raise ValueError(
-                f"{path.name} is a multilabel segmentation but has no label lookup "
-                f"({nii_stem(path)[: -len('_dseg')]}_labels.csv) next to it; it cannot be "
+                f"{path.name} is a multilabel segmentation but has no label table "
+                f"({_outputs.label_table_path(path).name}) next to it; it cannot be "
                 "read by structure name."
             )
         else:

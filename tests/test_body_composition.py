@@ -7,6 +7,7 @@ so every area, mean and SD below follows from the geometry. The "vertebrae" are
 """
 
 import csv
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -57,18 +58,23 @@ def _labels() -> dict[str, Any]:
 
 
 def _write_multilabel(folder: Path, masks: dict[str, Any], affine: Any = AFFINE) -> Path:
+    """A label map as segment_anatomy writes it: ``_dseg.nii.gz`` and its ``_dseg.tsv``."""
     data = np.zeros(SHAPE, dtype=np.uint8)
-    rows: list[tuple[int, str]] = []
+    rows = ["index\tname"]
     for label, (name, mask) in enumerate(masks.items(), start=1):
         data[mask & (data == 0)] = label
-        rows.append((label, name))
-    path = folder / "ct_dseg.nii.gz"
+        rows.append(f"{label}\t{name}")
+    path = folder / "ct_desc-totalseg_dseg.nii.gz"
     _save(nib.Nifti1Image(data, affine), path)
-    with (folder / "ct_labels.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["label", "structure"])
-        writer.writerows(rows)
+    (folder / "ct_desc-totalseg_dseg.tsv").write_text("\n".join(rows) + "\n")
     return path
+
+
+@pytest.fixture(autouse=True)
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The workspace is the test's tmp_path, so results never land on the host."""
+    monkeypatch.setenv("MEDMCP_WORKSPACE", str(tmp_path))
+    return tmp_path
 
 
 @pytest.fixture
@@ -206,7 +212,7 @@ def test_folder_of_binary_masks_and_outputs(ct: Path, tmp_path: Path) -> None:
     assert {int(v) for v in np.unique(data[:, :, 15])} == {0, 1, 2}
     assert not data[:, :, 14].any()  # only the measured slice carries labels
     labels = Path(result["labels_path"]).read_text().splitlines()
-    assert labels[0] == "label,structure"
+    assert labels[0] == "index\tname"
 
 
 def test_head_foot_axis_need_not_be_the_last(tmp_path: Path) -> None:
@@ -242,8 +248,8 @@ def test_masks_on_another_grid_are_refused(ct: Path, tmp_path: Path) -> None:
 def test_multilabel_without_lookup_is_refused(ct: Path, tmp_path: Path) -> None:
     """Multilabel without lookup is refused."""
     seg = _write_multilabel(tmp_path, _labels())
-    (tmp_path / "ct_labels.csv").unlink()
-    with pytest.raises(ValueError, match="label lookup"):
+    (tmp_path / "ct_desc-totalseg_dseg.tsv").unlink()
+    with pytest.raises(ValueError, match=r"no label table \(ct_desc-totalseg_dseg\.tsv\)"):
         measure_body_composition(ct, [seg])
 
 
@@ -297,3 +303,44 @@ def test_fast_is_refused_for_tasks_without_a_fast_model(ct: Path) -> None:
     assert no_fast
     with pytest.raises(ValueError, match="speed='standard'"):
         segment_anatomy(ct, task=no_fast[0], speed="fast")
+
+
+def test_outputs_follow_the_file_convention(ct: Path, tmp_path: Path, workspace: Path) -> None:
+    """Overlay beside the CT with its label table; the CSV under results/; sidecars."""
+    data = tmp_path / "data" / "case01"
+    data.mkdir(parents=True)
+    ct = ct.rename(data / "ct.nii.gz")
+    seg = _write_multilabel(data, _labels())
+
+    result = measure_body_composition(ct, [seg], levels=["L3"])
+
+    overlay = data / "ct_desc-bodycomp_dseg.nii.gz"
+    table = data / "ct_desc-bodycomp_dseg.tsv"
+    csv_path = workspace / "results/medmcp/totalsegmentator/data/case01/ct_bodycomp.csv"
+    assert result["overlay_path"] == str(overlay) and overlay.is_file()
+    assert result["labels_path"] == str(table)
+    assert table.read_text().splitlines() == [
+        "index\tname",
+        "1\tskeletal_muscle",
+        "2\tsubcutaneous_fat",
+    ]
+    assert result["csv_path"] == str(csv_path) and csv_path.is_file()
+    sidecars = [csv_path.with_suffix(".json"), data / "ct_desc-bodycomp_dseg.json"]
+    assert result["sidecar_paths"] == [str(p) for p in sidecars]
+    record = json.loads(sidecars[1].read_text())
+    assert record["Sources"] == [str(ct), str(seg)]
+    assert record["GeneratedBy"][0]["Tool"] == "measure_body_composition"
+    assert record["Parameters"]["levels"] == ["L3"]
+
+
+def test_label_tables_from_before_the_convention_are_read(ct: Path, tmp_path: Path) -> None:
+    """A ``_dseg.nii.gz`` with the older ``_labels.csv`` beside it still works."""
+    seg = _write_multilabel(tmp_path, _labels())
+    seg = seg.rename(tmp_path / "ct_dseg.nii.gz")
+    (tmp_path / "ct_desc-totalseg_dseg.tsv").unlink()
+    names = list(_labels())
+    rows = "".join(f"{i},{name}\n" for i, name in enumerate(names, start=1))
+    (tmp_path / "ct_labels.csv").write_text("label,structure\n" + rows)
+    result = measure_body_composition(ct, [seg], levels=["L3"], output_dir=tmp_path / "out")
+    assert _tissue(result, "L3", "skeletal_muscle")["area_cm2"] == pytest.approx(5.76)
+    assert result["csv_path"] == str(tmp_path / "out" / "ct_bodycomp.csv")

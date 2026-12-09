@@ -13,6 +13,12 @@ mask and the ``trunk_cavities`` abdominal cavity.
 
 Means and SDs are numpy's (``np.mean``, ``np.std`` with ``ddof=1``); areas are voxel
 counts times the in-plane voxel area. No statistic is computed by hand.
+
+Outputs follow MedMCP's file convention (``_outputs``): the QC overlay is a label map
+derived from the CT and goes beside it (``<stem>_desc-bodycomp_dseg.nii.gz`` with its
+``_dseg.tsv`` label table); the measurement table goes to
+``results/medmcp/totalsegmentator/<the CT's folders>/<stem>_bodycomp.csv``; each gets a
+``.json`` sidecar.
 """
 
 import csv
@@ -31,8 +37,9 @@ from nibabel.orientations import (
 )
 from scipy import ndimage  # pyright: ignore[reportMissingTypeStubs]
 
+from medmcp_totalsegmentator import _outputs
 from medmcp_totalsegmentator.tools._masks import MaskSet, collect_masks, load_image
-from medmcp_totalsegmentator.tools._ts import nii_stem
+from medmcp_totalsegmentator.tools.segmentation import STACK
 
 # nibabel ships no stubs; bind the two helpers to explicit signatures once.
 _aff2axcodes = cast(Callable[[Any], tuple[str, ...]], _raw_aff2axcodes)
@@ -53,6 +60,8 @@ _BODY_HU: float = -500.0
 _MIN_VERTEBRA_CM3: float = 5.0
 # Axes more than this far from the scanner axes make "an axial slice" ambiguous.
 _OBLIQUE_DEG: float = 5.0
+#: The ``desc-`` value of the QC overlay, and the name of the measurement table.
+_DESC: str = "bodycomp"
 
 _TISSUE_MODEL_CLASSES: dict[str, str] = {
     # class -> window kind
@@ -338,7 +347,7 @@ def measure_body_composition(
     ``levels`` as ``recommended_level`` and says why.
 
     Pass the masks from ``segment_anatomy`` (multilabel ``*_dseg.nii.gz`` files, which
-    need their ``*_labels.csv`` next to them, or folders of binary masks):
+    need their ``*_dseg.tsv`` label table next to them, or folders of binary masks):
     vertebrae from task ``total`` (or ``vertebrae_pp``) are required; ``vertebrae_body``
     (task ``vertebrae_body``) places the centre on the body rather than the whole
     vertebra. Tissues come from ``tissue_types`` when given. Without it, licence-free
@@ -358,14 +367,20 @@ def measure_body_composition(
         apply_hu_window: Count only voxels inside the window of their tissue (default,
             the standard). False measures segmented masks as they are; the HU-threshold
             fat approximations always use the window.
-        output_dir: Where to write the CSV and the QC overlay. Default: the CT's folder.
+        output_dir: A folder the user asked for: the CSV and the overlay go into it
+            as is. Leave empty for MedMCP's file convention: the overlay
+            ``<stem>_desc-bodycomp_dseg.nii.gz`` (with its ``_dseg.tsv`` label table)
+            beside the CT, the CSV ``<stem>_bodycomp.csv`` under
+            ``results/medmcp/totalsegmentator/<the CT's folders>/``, a ``.json``
+            sidecar beside each.
 
     Returns:
         ``status``, ``levels`` (per level: ``coverage``, centre slice, the body's
         contact with the image edge, and per tissue ``area_cm2``, ``mean_hu``,
         ``sd_hu``, ``source``, ``approximation``), ``recommended_level`` with
         ``level_reason``, ``csv_path``, ``overlay_path`` (tissue labels on the measured
-        slices, for the viewer) and ``warnings``.
+        slices, for the viewer) with its ``labels_path``, ``sidecar_paths`` and
+        ``warnings``.
     """
     ct_path = Path(ct_path).expanduser().resolve()
     if not ct_path.is_file():
@@ -552,10 +567,8 @@ def measure_body_composition(
                 "(and maybe muscle) areas there are lower bounds."
             )
 
-    destination = Path(output_dir).expanduser().resolve() if output_dir else ct_path.parent
-    destination.mkdir(parents=True, exist_ok=True)
-    stem = nii_stem(ct_path)
-    csv_path = destination / f"{stem}_bodycomp.csv"
+    named_dir = Path(output_dir).expanduser().resolve() if output_dir else None
+    csv_path = _outputs.result_path(STACK, _DESC, ".csv", source=ct_path, output_dir=named_dir)
     columns = [
         "level",
         "coverage",
@@ -592,14 +605,40 @@ def measure_body_composition(
         header = ct.header.copy()
         header.set_data_dtype(np.uint8)
         header.set_slope_inter(1, 0)
-        overlay_path = destination / f"{stem}_bodycomp_dseg.nii.gz"
+        overlay_path = _outputs.derived_path(
+            ct_path, desc=_DESC, suffix="dseg", ext=".nii.gz", output_dir=named_dir
+        )
+        if named_dir is None and overlay_path.parent != ct_path.parent:
+            warnings.append(
+                f"The CT's folder ({ct_path.parent}) cannot be written, so the QC overlay "
+                f"went to {overlay_path.parent} instead."
+            )
         nib.save(nib.Nifti1Image(volume, ct.affine, header), str(overlay_path))  # pyright: ignore[reportUnknownMemberType, reportPrivateImportUsage]
-        labels_path = destination / f"{stem}_bodycomp_labels.csv"
-        with labels_path.open("w", newline="") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["label", "structure"])
-            for tissue_name, label in tissue_ids.items():
-                writer.writerow([label, tissue_name])
+        labels_path = _outputs.write_label_table(
+            overlay_path, {label: name for name, label in tissue_ids.items()}
+        )
+
+    # The label table is described by the overlay's sidecar (``X_dseg.json`` would be
+    # its sidecar's name too), so it gets none of its own.
+    parameters: dict[str, object] = {
+        "levels": wanted,
+        "slab_mm": slab_mm,
+        "muscle_hu": list(windows["muscle_hu"]),
+        "fat_hu": list(windows["fat_hu"]),
+        "apply_hu_window": apply_hu_window,
+    }
+    sources = [ct_path, *(Path(p).expanduser().resolve() for p in segmentations)]
+    sidecars = [
+        _outputs.write_sidecar(
+            path,
+            stack=STACK,
+            tool="measure_body_composition",
+            sources=sources,
+            parameters=parameters,
+        )
+        for path in (csv_path, overlay_path)
+        if path is not None
+    ]
 
     return {
         "status": "ok",
@@ -613,6 +652,7 @@ def measure_body_composition(
         "csv_path": str(csv_path),
         "overlay_path": str(overlay_path) if overlay_path else None,
         "labels_path": str(labels_path) if labels_path else None,
+        "sidecar_paths": [str(path) for path in sidecars],
         "warnings": warnings,
         "_render": (
             "DISPLAY RULES -- follow exactly:\n"

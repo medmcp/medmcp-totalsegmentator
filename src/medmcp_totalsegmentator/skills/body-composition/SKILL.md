@@ -37,8 +37,10 @@ statistics stack (e.g. a Cox model with age, sex and stage).
      `body` (trunk outline; fat is then taken by HU threshold), optionally
      `trunk_cavities` (fat inside the abdominal cavity, a visceral-fat approximation).
      Say these are approximations of the tissue model.
-3. **Measure** with `measure_body_composition(ct_path, segmentations=[...the dseg
-   files...], levels=[...])`. It reports per level whether the vertebra is fully in the
+3. **Measure** with `measure_body_composition(ct_path, segmentations=[...the
+   segmentation_path of each run...], levels=[...])`. Pass the paths the results
+   return (the label maps sit beside the CT, each with its `_dseg.tsv`); do not build
+   names. It reports per level whether the vertebra is fully in the
    scan (`coverage`), whether the body is cut off at the image edge, and the first
    usable level as `recommended_level` with `level_reason`.
 4. **Choose one level for the whole cohort, before looking at outcomes.** L3 is the
@@ -52,7 +54,9 @@ statistics stack (e.g. a Cox model with age, sex and stage).
 5. **Check quality.** Open `overlay_path` over the CT in the viewer for a sample of
    patients (and every flagged one). Relay every warning: a cut vertebra, a body cut at
    the image edge (fat is then a lower bound), approximations, a tilted gantry.
-6. **Hand the table to the statistics stack.** Collect the `csv_path` rows of the chosen
+6. **Hand the table to the statistics stack.** The CSVs are under
+   `results/medmcp/totalsegmentator/<the CT's folders>/`, the overlays beside the CTs.
+   Collect the `csv_path` rows of the chosen
    level (one row per patient and tissue) into one table with the clinical variables.
 
 ## Gotchas
