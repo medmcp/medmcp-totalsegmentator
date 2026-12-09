@@ -198,9 +198,10 @@ def segment_anatomy(
     ``tissue_types`` (subcutaneous fat, torso fat, skeletal muscle) and
     ``tissue_4_types`` (plus intermuscular fat) need a TotalSegmentator licence and are
     not bundled. They run from the user's own licence and weights in
-    ``<workspace>/.medmcp/models/totalsegmentator``; when those are missing the result
-    has ``status="weights_required"`` and step-by-step setup instructions, and nothing
-    is segmented. Never ask for, or pass, a licence number.
+    ``<workspace>/.medmcp-workspace/models/totalsegmentator`` (a folder set up earlier
+    in ``<workspace>/.medmcp/models/totalsegmentator`` is still read); when those are
+    missing the result has ``status="weights_required"`` and step-by-step setup
+    instructions, and nothing is segmented. Never ask for, or pass, a licence number.
 
     By default the result is a **single multilabel volume** -- one file the workspace
     viewer renders directly as a labelled overlay -- plus a table naming each label

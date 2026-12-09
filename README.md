@@ -123,8 +123,12 @@ pip install TotalSegmentator==<the version the tool names>
 export TOTALSEG_HOME_DIR=$HOME/medmcp-totalseg      # a new, empty folder
 totalseg_set_license -l <your licence number>
 totalseg_download_weights -t tissue_types
-# copy $HOME/medmcp-totalseg to <workspace>/.medmcp/models/totalsegmentator/
+# copy $HOME/medmcp-totalseg to <workspace>/.medmcp-workspace/models/totalsegmentator/
 ```
+
+`.medmcp-workspace/` is the workspace's state folder in MedMCP's file convention. A
+folder set up earlier in `<workspace>/.medmcp/models/totalsegmentator/` is still read
+where it is, as long as the new one does not exist; it is never moved.
 
 Until then `segment_anatomy` answers `status="weights_required"` with these steps. The
 licence number stays in that folder's `config.json`, which TotalSegmentator checks

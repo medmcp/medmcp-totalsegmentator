@@ -7,10 +7,14 @@ not Apache-2.0, so they are never baked into the public image, and the stack run
 ``--network none``, so it cannot fetch them either.
 
 Instead the user sets them up once on a computer with network access, with their own
-licence, and copies the result into the workspace:
-``<workspace>/.medmcp/models/totalsegmentator/`` -- a TotalSegmentator home folder
-holding ``config.json`` (written by ``totalseg_set_license``) and
-``nnunet/results/<dataset folder>/`` (written by ``totalseg_download_weights``).
+licence, and copies the result into the workspace's state folder (MedMCP's file
+convention, :mod:`medmcp_totalsegmentator._outputs`):
+``<workspace>/.medmcp-workspace/models/totalsegmentator/`` -- a TotalSegmentator home
+folder holding ``config.json`` (written by ``totalseg_set_license``) and
+``nnunet/results/<dataset folder>/`` (written by ``totalseg_download_weights``). A
+folder set up earlier at ``<workspace>/.medmcp/models/totalsegmentator/`` (the place
+before the convention) is still read where it is; it is never moved, since it holds
+the user's licence file.
 
 The licence number stays in that ``config.json``. TotalSegmentator reads it itself at
 inference time (an offline check: upstream's ``has_valid_license_offline`` only looks
@@ -39,13 +43,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from medmcp_totalsegmentator import _outputs
 from medmcp_totalsegmentator.tools import _catalog
 from medmcp_totalsegmentator.tools._workspace import workspace_root
 
 LICENCE_URL = "https://backend.totalsegmentator.com/license-academic/"
 
-# Where the tools look, relative to the workspace.
-DEFAULT_RELATIVE = Path(".medmcp") / "models" / "totalsegmentator"
+# Where the tools look, relative to the workspace: the workspace state folder.
+DEFAULT_RELATIVE = Path(_outputs.STATE_DIR, "models", "totalsegmentator")
+# Where they looked before MedMCP's file convention; still read when the new one is absent.
+LEGACY_RELATIVE = _outputs.legacy_state("models", "totalsegmentator")
 # Overrides the location (host-native development; tests).
 ENV_OVERRIDE = "MEDMCP_TOTALSEG_USER_DIR"
 
@@ -86,14 +93,22 @@ def user_dir() -> Path | None:
     """The folder the tools read user-provided TotalSegmentator weights from.
 
     ``$MEDMCP_TOTALSEG_USER_DIR`` if set, else
-    ``<workspace>/.medmcp/models/totalsegmentator``; ``None`` when there is no
-    workspace (a host-native development install without the override).
+    ``<workspace>/.medmcp-workspace/models/totalsegmentator``, or the older
+    ``<workspace>/.medmcp/models/totalsegmentator`` when only that one exists;
+    ``None`` when there is no workspace (a host-native development install without
+    the override). Nothing is created or moved.
     """
     override = os.environ.get(ENV_OVERRIDE, "").strip()
     if override:
         return Path(override).expanduser()
     ws = workspace_root()
-    return ws / DEFAULT_RELATIVE if ws is not None else None
+    if ws is None:
+        return None
+    current = ws / DEFAULT_RELATIVE
+    legacy = ws / LEGACY_RELATIVE
+    if not current.exists() and legacy.is_dir():
+        return legacy
+    return current
 
 
 def totalseg_version() -> str:
